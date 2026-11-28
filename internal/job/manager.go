@@ -237,9 +237,14 @@ func (js *jobState) finish(res any, err error) {
 	if err != nil {
 		js.state = StateFailed
 		var te *toolerr.Error
-		if errors.As(err, &te) {
+		switch {
+		case errors.As(err, &te):
 			js.err = te
-		} else {
+		case errors.Is(err, context.Canceled):
+			// Said as what it is: the server stopped the job on its way
+			// out, which is not an analysis that failed.
+			js.err = toolerr.New(toolerr.CodeAnalysisFailed, "the job was cancelled: the server shut down while it ran")
+		default:
 			js.err = toolerr.New(toolerr.CodeAnalysisFailed, err.Error())
 		}
 		return

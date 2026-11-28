@@ -346,3 +346,24 @@ func TestWaitReturnsAfterTheCancelledJobsUnwind(t *testing.T) {
 		t.Fatalf("Wait returned with %d of 2 jobs unwound", len(unwound))
 	}
 }
+
+// A job the server cancelled is recorded as cancelled, not as an analysis
+// that failed with "context canceled".
+func TestACancelledJobIsRecordedAsCancelled(t *testing.T) {
+	m := NewManager(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	id, err := m.Submit(ctx, "t", func(ctx context.Context, report func(Progress)) (any, error) {
+		cancel()
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Wait(5 * time.Second) {
+		t.Fatal("Wait timed out")
+	}
+	st, err := m.Get(id)
+	if err != nil || st.Error == nil || !strings.Contains(st.Error.Message, "the job was cancelled") {
+		t.Errorf("status = %+v, %v; want a cancelled job", st, err)
+	}
+}
