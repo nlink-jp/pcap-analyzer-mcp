@@ -394,10 +394,24 @@ func TestEveryWorkspaceEntryJudgesTheDirectoryFirst(t *testing.T) {
 func TestMetaIsWrittenWhole(t *testing.T) {
 	dir := t.TempDir()
 	m := &Meta{SchemaVersion: MetaSchemaVersion, WorkspaceID: "w"}
-	for i := 0; i < 2; i++ { // a second write replaces the first
-		if err := m.Write(dir); err != nil {
-			t.Fatal(err)
-		}
+	if err := m.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.Stat(filepath.Join(dir, MetaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Write(dir); err != nil { // a second write replaces the first
+		t.Fatal(err)
+	}
+	second, err := os.Stat(filepath.Join(dir, MetaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new file took the name: the old one was never truncated and
+	// rewritten in place, which a process ended mid-write would leave torn.
+	if os.SameFile(first, second) {
+		t.Error("meta.json was rewritten in place")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != MetaFile {
