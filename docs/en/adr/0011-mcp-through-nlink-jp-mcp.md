@@ -78,9 +78,11 @@ repository:
   still unwinding, so a job's `podman run` client died and its container stayed. serve now cancels the jobs and
   waits for them (`drainJobs`, `job.Manager.Wait`), with tests.
 - **A cancellation was reported as `container_failed`.** It reached a job's record that way; callers now map a run's
-  error through `toolerr.ContainerFailed`, which keeps a cancellation as itself.
+  error through `toolerr.ContainerFailed`, which keeps a cancellation as itself, and the job records it as "the job
+  was cancelled: the server shut down while it ran".
 - **`meta.json` was written in place.** A process ended mid-write left a torn file that made the workspace
-  unreadable; it is now written to a temporary name and renamed.
+  unreadable; it is now written to a temporary name and renamed (a test checks a second write replaces the file
+  rather than rewriting it).
 - **A cancelled run was reported as a missing podman.** The killed client's exit code is -1, which `RunOnce` and
   `RunOnceStream` read as "podman not available". A cancellation is now returned as itself.
 - **A cancelled `create_workspace` could write a workspace without its image label.** A failed image lookup is
@@ -98,6 +100,12 @@ repository:
   added. One stand-in writes its frames itself: the oversized-line test must send a broken frame, which no client
   does; it is to be named in the ADR-030 §6 exemption request (issue nlink-jp/.github#2). The Go e2e (`e2e/`, behind its build tag) opens the binary with the module's client instead of writing the
   handshake itself.
+
+Two gaps remain, both narrow. A synchronous call running when a signal arrives has the module's shutdown grace
+(5 s) to remove its container before `Serve` returns and the process exits; a removal still running then is cut
+off. And `podman rm -f` sent the instant the client dies can, in principle, precede a create the podman service
+still has in flight; the measurements at 20 to 800 ms and the integration test found none left. Nothing sweeps
+`pcap-analyzer-*` containers after the fact.
 
 ## Alternatives considered
 
