@@ -314,3 +314,35 @@ func TestCancelledContextNeverStartsEvenWithAFreeSlot(t *testing.T) {
 		}
 	}
 }
+
+// Wait returns once every cancelled job has unwound, and not before: serve
+// waits for it so a cancelled run stops its container before the process
+// exits.
+func TestWaitReturnsAfterTheCancelledJobsUnwind(t *testing.T) {
+	m := NewManager(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	started, unwound := make(chan struct{}, 2), make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		if _, err := m.Submit(ctx, "t", func(ctx context.Context, report func(Progress)) (any, error) {
+			started <- struct{}{}
+			<-ctx.Done()
+			time.Sleep(100 * time.Millisecond) // the container is stopped here
+			unwound <- struct{}{}
+			return nil, ctx.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-started
+	<-started
+	if m.Wait(20 * time.Millisecond) {
+		t.Fatal("Wait returned while the jobs were still running")
+	}
+	cancel()
+	if !m.Wait(5 * time.Second) {
+		t.Fatal("Wait timed out after the cancellation")
+	}
+	if len(unwound) != 2 {
+		t.Fatalf("Wait returned with %d of 2 jobs unwound", len(unwound))
+	}
+}

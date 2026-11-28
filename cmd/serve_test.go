@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,7 @@ func TestServedServerSendsTheInstructions(t *testing.T) {
 	isolate(t)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	srv := newServer(context.Background(), config.Default(), nil, "",
+	srv, _ := newServer(context.Background(), config.Default(), nil, "",
 		transport.NewStdioTransport(inR, outW), nil)
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(context.Background()); _ = outW.Close() }()
@@ -160,4 +161,19 @@ func TestServeOpensWithTheModuleClient(t *testing.T) {
 		t.Fatal("the server did not end when stdin closed")
 	}
 	_ = outR.Close()
+}
+
+// fakeJobs records the order of the cancellation and the wait.
+type fakeJobs struct{ cancelled, waitedAfterCancel bool }
+
+func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return true }
+
+// On its way out serve cancels the jobs and then waits for them, so each
+// cancelled run stops its container before the process exits.
+func TestDrainJobsCancelsThenWaits(t *testing.T) {
+	f := &fakeJobs{}
+	drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !f.cancelled || !f.waitedAfterCancel {
+		t.Errorf("cancelled %v, waited after the cancellation %v", f.cancelled, f.waitedAfterCancel)
+	}
 }

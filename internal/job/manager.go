@@ -87,6 +87,10 @@ type Manager struct {
 	// them multiply without limit would saturate the host — the cost of the
 	// ephemeral-container model (ADR-0002).
 	slots chan struct{}
+
+	// running counts the jobs whose goroutine has not returned; Wait waits
+	// on it.
+	running sync.WaitGroup
 }
 
 // NewManager creates a job manager allowing maxConcurrent simultaneous runs.
@@ -124,7 +128,9 @@ func (m *Manager) Submit(ctx context.Context, tool string, run RunFunc) (string,
 	m.evictLocked()
 	m.mu.Unlock()
 
+	m.running.Add(1)
 	go func() {
+		defer m.running.Done()
 		// Waiting for a slot happens inside the goroutine so Submit never
 		// blocks the caller; the job simply stays "queued" until one frees.
 		select {
@@ -152,6 +158,21 @@ func (m *Manager) Submit(ctx context.Context, tool string, run RunFunc) (string,
 		js.finish(res, err)
 	}()
 	return id, nil
+}
+
+// Wait waits up to timeout for every job's goroutine to return, and reports
+// whether they all did. A server calls it after cancelling the jobs' ctx on
+// its way out, so a cancelled run stops its container (podman.Client.stop)
+// before the process exits.
+func (m *Manager) Wait(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() { m.running.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // errShutdownBeforeStart is the failure recorded for a job that never ran
