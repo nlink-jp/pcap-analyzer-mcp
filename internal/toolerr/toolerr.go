@@ -7,7 +7,11 @@
 // inner Message.
 package toolerr
 
-import "fmt"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 // Error is a structured tool error.
 type Error struct {
@@ -104,3 +108,13 @@ const (
 	CodePayloadUnavailableTruncatedCapture = "payload_unavailable_truncated_capture"
 	CodeObjectTooLarge                     = "object_too_large"
 )
+
+// ContainerFailed maps the error of a container run: container_failed, or a
+// cancellation as itself. A cancelled run is not a failed container
+// (server-migration §5), and a job's record should say which it was.
+func ContainerFailed(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return Newf(CodeContainerFailed, "%v", err)
+}

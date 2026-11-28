@@ -190,7 +190,7 @@ func (m *Manager) probe(ctx context.Context, pcapPath, workDir string) (CaptureI
 		},
 	})
 	if err != nil {
-		return CaptureInfo{}, "", toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+		return CaptureInfo{}, "", toolerr.ContainerFailed(err)
 	}
 	if res.ExitCode != 0 {
 		return CaptureInfo{}, "", toolerr.Newf(toolerr.CodeTsharkFailed,

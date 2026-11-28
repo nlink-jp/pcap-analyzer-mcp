@@ -133,7 +133,7 @@ func (d *Deps) handleFollowStream(ctx context.Context, raw json.RawMessage) (any
 		return perr
 	})
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+		return nil, toolerr.ContainerFailed(err)
 	}
 	if !run.Stopped && run.ExitCode != 0 {
 		return nil, tshark.ClassifyError(run.ExitCode, string(run.Stderr))
@@ -335,7 +335,7 @@ func (d *Deps) runExtract(ctx context.Context, ws *workspace.Workspace, protocol
 	rawContainer := filepath.Join(workspace.WorkMount, "out", "objects", "_raw")
 	res, err := d.Podman.RunOnce(ctx, d.runOpts(ws, tshark.ExportObjectsArgs(protocol, rawContainer)))
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+		return nil, toolerr.ContainerFailed(err)
 	}
 	if res.ExitCode != 0 {
 		return nil, tshark.ClassifyError(res.ExitCode, string(res.Stderr))

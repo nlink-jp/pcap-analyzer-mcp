@@ -61,7 +61,7 @@ func (d *Deps) protocolHierarchy() registration {
 					report(job.Progress{Phase: "reading"})
 					res, err := d.Podman.RunOnce(runCtx, d.runOpts(ws, tshark.HierarchyArgs(a.Filter)))
 					if err != nil {
-						return nil, toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+						return nil, toolerr.ContainerFailed(err)
 					}
 					if res.ExitCode != 0 {
 						return nil, tshark.ClassifyError(res.ExitCode, string(res.Stderr))
@@ -147,7 +147,7 @@ func (d *Deps) listConversations() registration {
 						})
 					})
 					if err != nil {
-						return nil, toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+						return nil, toolerr.ContainerFailed(err)
 					}
 					if run.ExitCode != 0 {
 						return nil, tshark.ClassifyError(run.ExitCode, string(run.Stderr))
@@ -307,7 +307,7 @@ func (d *Deps) runQuery(
 		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", addErr)
 	}
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeContainerFailed, "%v", err)
+		return nil, toolerr.ContainerFailed(err)
 	}
 	// Reaching the row limit kills the container on purpose, so its exit
 	// status says nothing about tshark.

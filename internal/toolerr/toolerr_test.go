@@ -1,6 +1,7 @@
 package toolerr_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,5 +104,17 @@ func TestCodeWireValues(t *testing.T) {
 			t.Errorf("%s and %s share the wire value %q", prev, c.name, c.got)
 		}
 		seen[c.got] = c.name
+	}
+}
+
+// A cancelled container run is reported as the cancellation; any other
+// failure is container_failed.
+func TestContainerFailedKeepsACancellation(t *testing.T) {
+	if err := toolerr.ContainerFailed(context.Canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancellation became %v", err)
+	}
+	var te *toolerr.Error
+	if err := toolerr.ContainerFailed(errors.New("podman: no such image")); !errors.As(err, &te) || te.Code != toolerr.CodeContainerFailed {
+		t.Errorf("a failure became %v", err)
 	}
 }
