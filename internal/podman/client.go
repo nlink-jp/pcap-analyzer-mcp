@@ -8,6 +8,8 @@ package podman
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -209,8 +211,9 @@ func withTimeout(ctx context.Context, opts RunOnceOpts) (context.Context, contex
 }
 
 // runArgs builds everything up to (but not including) the container command.
-func runArgs(opts RunOnceOpts) []string {
-	args := []string{"run", "--rm"}
+// name is the container's name, which is how stop finds it.
+func runArgs(name string, opts RunOnceOpts) []string {
+	args := []string{"run", "--rm", "--name", name}
 	if opts.Network != "" {
 		args = append(args, "--network", opts.Network)
 	}
@@ -248,11 +251,21 @@ func (c *Client) RunOnce(ctx context.Context, opts RunOnceOpts) (*Result, error)
 	runCtx, cancel := withTimeout(ctx, opts)
 	defer cancel()
 
-	args := append(runArgs(opts), opts.Cmd...)
+	name := containerName()
+	args := append(runArgs(name, opts), opts.Cmd...)
 
 	stdout, stderr, code, err := c.runner.Run(runCtx, c.binary, args...)
+	if runCtx.Err() != nil {
+		// The ctx killed the podman client, which leaves the container
+		// running (measured): stop it by name.
+		c.stop(ctx, name)
+	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return nil, &ErrTimeout{After: opts.Timeout}
+	}
+	if ctx.Err() != nil {
+		// A cancelled call: the killed client's -1 is not a missing podman.
+		return nil, ctx.Err()
 	}
 	if err != nil && code == -1 {
 		return nil, &ErrNotInstalled{Err: err}
@@ -293,8 +306,9 @@ func (c *Client) RunOnceStream(
 	}
 	done := make(chan outcome, 1)
 
+	name := containerName()
 	go func() {
-		code, runErr := c.runStreaming(runCtx, pw, &errBuf, opts)
+		code, runErr := c.runStreaming(runCtx, pw, &errBuf, name, opts)
 		// Closing the write end is what lets consume see EOF.
 		_ = pw.CloseWithError(io.EOF)
 		done <- outcome{code: code, err: runErr}
@@ -318,10 +332,21 @@ func (c *Client) RunOnceStream(
 		cancel()
 		res = <-done
 	}
+	if stopped || runCtx.Err() != nil {
+		// Killing the podman client — an early stop, a time limit or a
+		// cancellation — leaves the container running (measured): stop it
+		// by name.
+		c.stop(ctx, name)
+	}
 
 	out := &StreamResult{ExitCode: res.code, Stderr: errBuf.Bytes(), Stopped: stopped}
 	if !stopped && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return out, &ErrTimeout{After: opts.Timeout}
+	}
+	if ctx.Err() != nil {
+		// A cancelled call: the killed client's -1 is not a missing podman,
+		// and what consume read is not a result.
+		return out, ctx.Err()
 	}
 	if consumeErr != nil {
 		return out, consumeErr
@@ -332,9 +357,37 @@ func (c *Client) RunOnceStream(
 	return out, nil
 }
 
-func (c *Client) runStreaming(ctx context.Context, stdout, stderr io.Writer, opts RunOnceOpts) (int, error) {
-	args := append(runArgs(opts), opts.Cmd...)
+func (c *Client) runStreaming(ctx context.Context, stdout, stderr io.Writer, name string, opts RunOnceOpts) (int, error) {
+	args := append(runArgs(name, opts), opts.Cmd...)
 	return c.runner.RunStreaming(ctx, stdout, stderr, c.binary, args...)
+}
+
+// stopTimeout bounds `podman kill`, which runs apart from the call's
+// cancellation (that is what made it necessary).
+const stopTimeout = 30 * time.Second
+
+// stop kills the named container. Killing the `podman run` client, which is
+// what cancelling its ctx does, leaves the container running: measured with
+// podman 6.2.1 on macOS on 2026-11-28, a container whose client was killed was
+// still up 10 s later, and `podman kill` by name ended it (and --rm removed
+// it) in about 0.1 s. A container that already ended answers "no such
+// container", which is the outcome wanted.
+func (c *Client) stop(ctx context.Context, name string) {
+	kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	_, _, _, _ = c.runner.Run(kctx, c.binary, "kill", name)
+}
+
+// containerName is a name no other run can have: the prefix says whose it
+// is, the random part keeps concurrent runs apart.
+func containerName() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand does not fail on the platforms this runs on; a time
+		// stamp keeps the name unique enough if it ever does.
+		return fmt.Sprintf("pcap-analyzer-%d", time.Now().UnixNano())
+	}
+	return "pcap-analyzer-" + hex.EncodeToString(b)
 }
 
 // CanMount reports whether hostPath can be bind-mounted into a container.

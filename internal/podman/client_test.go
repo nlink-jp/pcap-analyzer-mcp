@@ -6,7 +6,9 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // fakeRunner records the argv it was handed and replays a canned result.
@@ -186,5 +188,145 @@ func TestCanMountFailureReturnsStderr(t *testing.T) {
 	}
 	if !strings.Contains(reason, "no such file") {
 		t.Errorf("reason should carry podman's stderr, got %q", reason)
+	}
+}
+
+// blockingRunner stands in for podman whose `run` lasts until its ctx ends,
+// the way exec reports a killed client (exit -1, an error); every other
+// command returns at once. It records every argv.
+type blockingRunner struct {
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (b *blockingRunner) record(name string, args []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, append([]string{name}, args...))
+}
+
+func (b *blockingRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, int, error) {
+	b.record(name, args)
+	if len(args) > 0 && args[0] == "run" {
+		<-ctx.Done()
+		return nil, nil, -1, errors.New("signal: killed")
+	}
+	return nil, nil, 0, nil
+}
+
+func (b *blockingRunner) RunStreaming(ctx context.Context, stdout, _ io.Writer, name string, args ...string) (int, error) {
+	b.record(name, args)
+	_, _ = io.WriteString(stdout, "first row\n")
+	<-ctx.Done()
+	return -1, errors.New("signal: killed")
+}
+
+// runName is the --name the run was given; killed reports whether that name
+// was then handed to `podman kill`.
+func (b *blockingRunner) runName(t *testing.T) (name string, killed bool) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, c := range b.calls {
+		for i, a := range c {
+			if a == "--name" && i+1 < len(c) {
+				name = c[i+1]
+			}
+		}
+	}
+	if !strings.HasPrefix(name, "pcap-analyzer-") {
+		t.Fatalf("the run carried no container name: %v", b.calls)
+	}
+	for _, c := range b.calls {
+		if len(c) == 3 && c[1] == "kill" && c[2] == name {
+			killed = true
+		}
+	}
+	return name, killed
+}
+
+// Killing the podman client leaves the container running (measured, see
+// stop), so a run its ctx ends — a time limit or a cancellation — is
+// stopped by name, and a cancellation is reported as itself rather than as
+// a missing podman.
+func TestRunOnceStopsTheContainerItsCtxEnded(t *testing.T) {
+	t.Run("timeout", func(t *testing.T) {
+		b := &blockingRunner{}
+		_, err := NewWithRunner("podman", b).RunOnce(context.Background(), RunOnceOpts{Image: "img", Timeout: 20 * time.Millisecond})
+		var te *ErrTimeout
+		if !errors.As(err, &te) {
+			t.Errorf("err = %v, want ErrTimeout", err)
+		}
+		if _, killed := b.runName(t); !killed {
+			t.Errorf("the timed-out container was not killed: %v", b.calls)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		b := &blockingRunner{}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+		_, err := NewWithRunner("podman", b).RunOnce(ctx, RunOnceOpts{Image: "img"})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want the cancellation", err)
+		}
+		if _, killed := b.runName(t); !killed {
+			t.Errorf("the cancelled container was not killed: %v", b.calls)
+		}
+	})
+}
+
+// The same for a streamed run, and for the stop a consumer asks for by
+// returning early — a row limit reached.
+func TestRunOnceStreamStopsTheContainerItsCtxEnded(t *testing.T) {
+	read := func(r io.Reader) error { _, err := r.Read(make([]byte, 16)); return err }
+	t.Run("consumer stopped", func(t *testing.T) {
+		b := &blockingRunner{}
+		res, err := NewWithRunner("podman", b).RunOnceStream(context.Background(), RunOnceOpts{Image: "img"}, read)
+		if err != nil || !res.Stopped {
+			t.Errorf("res = %+v, err = %v; want a stopped run", res, err)
+		}
+		if _, killed := b.runName(t); !killed {
+			t.Errorf("the container left behind by an early stop was not killed: %v", b.calls)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		b := &blockingRunner{}
+		ctx, cancel := context.WithCancel(context.Background())
+		consume := func(r io.Reader) error {
+			cancel()
+			_, err := io.ReadAll(r)
+			return err
+		}
+		_, err := NewWithRunner("podman", b).RunOnceStream(ctx, RunOnceOpts{Image: "img"}, consume)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want the cancellation", err)
+		}
+		if _, killed := b.runName(t); !killed {
+			t.Errorf("the cancelled container was not killed: %v", b.calls)
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		b := &blockingRunner{}
+		consume := func(r io.Reader) error { _, err := io.ReadAll(r); return err }
+		_, err := NewWithRunner("podman", b).RunOnceStream(context.Background(), RunOnceOpts{Image: "img", Timeout: 20 * time.Millisecond}, consume)
+		var te *ErrTimeout
+		if !errors.As(err, &te) {
+			t.Errorf("err = %v, want ErrTimeout", err)
+		}
+		if _, killed := b.runName(t); !killed {
+			t.Errorf("the timed-out container was not killed: %v", b.calls)
+		}
+	})
+}
+
+// Two runs never share a container name.
+func TestContainerNamesAreUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		n := containerName()
+		if seen[n] {
+			t.Fatalf("%s twice", n)
+		}
+		seen[n] = true
 	}
 }
