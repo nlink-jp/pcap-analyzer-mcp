@@ -147,9 +147,11 @@ over a packet table, narrow first and hand the rows to
 Every response reports `matched` (how many packets the filter hit) alongside
 `returned`, so it is always clear whether a filter needs tightening.
 
-A client that cancels a synchronous call stops it: its container is stopped
-and nothing is left behind. A call that hits its time limit, or a query that
-stops at its row limit, stops its container the same way.
+A client that cancels a synchronous call stops it: its container is removed.
+A call that hits its time limit, or a query that stops at its row limit,
+removes its container the same way, and a cancelled `create_workspace` writes
+no `meta.json`. When the server exits — a signal, or the end of input — it
+cancels the background jobs and waits for their containers to go.
 
 The server speaks both eras of the MCP protocol: the 2026-07-28 revision
 (clients that probe with `server/discover`) and the earlier `initialize`

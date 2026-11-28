@@ -58,7 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A container whose run ended early — at its time limit, at a query's row
   limit, or by a cancellation — kept running: stopping the run killed the
   `podman run` client, not the container (measured). Every run is now named
-  and stopped by name.
+  and removed by name with `podman rm -f`, which also removes a container the
+  client left only created.
+- At a signal or the end of input the server exited while background jobs
+  were still unwinding, leaving their containers; it now cancels the jobs and
+  waits for them.
+- `meta.json` was written in place, so a process ended mid-write could leave a
+  workspace unreadable; it is now written whole.
 - A cancelled run was reported as "podman not available".
 - A line over the frame limit made the server write "parse error" without end
   (about 200,000 lines in two seconds); it is answered once now.

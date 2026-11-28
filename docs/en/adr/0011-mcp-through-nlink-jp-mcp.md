@@ -27,16 +27,16 @@ repository:
    stay; nothing is added. `Serve(ctx)` calls `AddTool` in registration order, then `ToolServer.Serve`. A handler's
    value becomes one JSON text block, a `*toolerr.Error` its `{code, message, details}` JSON as an isError, any other
    error its text as an isError. `req.Meta` goes into the ctx, readable through `RequestMeta` (ADR-0008).
-2. **The layer's own panic recovery goes (policy §3).** A panic in a call is the module's -32603 and the server goes
+2. **The layer's own panic recovery goes (policy §4).** A panic in a call is the module's -32603 and the server goes
    on; it used to be an isError `internal_error` result. `internal/job` keeps its recovery: a background job's panic
    is still a failed job with `internal_error`, reported by `check_job`.
 3. **Transport (policy §2)**: `transport.NewStdioTransport(in, out)` stays as the holder of the two streams (`In`,
    `Out`); its 1 MiB `bufio.Scanner`, read/write code and its tests go. `internal/jsonrpc`, used only by the protocol
    layer, goes.
-4. **Options (policy §4)**: `Workers` 1 (calls were served one at a time, and a synchronous whole-capture call still
+4. **Options (policy §2)**: `Workers` 1 (calls were served one at a time, and a synchronous whole-capture call still
    holds the ones behind it — which is why heavy tools offer `async`), `QueueDepth` 256; the logger is the one
    `internal/logging` builds (without one, `New` logs Warn and above to stderr).
-5. **Behaviour that changes (policy §3)**:
+5. **Behaviour that changes (policy §4)**:
    - An unknown tool is -32602 instead of -32601; `ping` gets `{}` instead of -32601.
    - `tools/*` before initialize is -32602, and so are `arguments` that is not an object.
    - A request with `"id":null` gets -32600 (it was silent, as a notification).
@@ -49,7 +49,14 @@ repository:
 6. **Cancellation (policy §5)**: `notifications/cancelled` cancels a synchronous call's ctx, which ends its container
    run: the `podman run` client is killed and the container is stopped by name (see the defects), and the module sends
    no answer for the cancelled call. An `async: true` call returns its job id at once and the job runs under the
-   server's lifetime ctx (ADR-0006), so cancelling the call that started it does not stop the job. A cancelled
+   server's lifetime ctx (ADR-0006), so cancelling the call that started it does not stop the job. When `Serve`
+   returns — a signal, or EOF, after which no client can collect a result — the jobs are cancelled and serve waits up
+   to 60 s for them, so each removes its container before the process exits.
+   **This departs from policy §5's rule that `podman run` and the like run to their end under
+   `context.WithoutCancel`.** That rule is for a command that creates state the server keeps (data-toolbox's
+   long-lived container); here `podman run --rm` *is* the analysis, and running it to its end would undo every time
+   limit and row limit. A run is instead named, and what a killed client leaves is removed by that name
+   (`podman rm -f`), which is what the rule protects: no container nothing recorded. A cancelled
    `create_workspace` writes no `meta.json`; `extract_objects` removes its staging directory as before, now after
    the container has stopped writing to it.
 7. **Dependency**: `github.com/nlink-jp/mcp` is added.
@@ -62,9 +69,18 @@ repository:
   container: measured on 2026-11-28 (podman 6.2.1, macOS), a container whose client was killed was still up 10 s
   later, so a timed-out tshark kept its CPU, and an `extract_objects` that timed out could go on writing into a
   staging directory already removed. Every run is now named (`--name pcap-analyzer-<random>`), and a run that ended
-  early is followed by `podman kill <name>`, apart from the cancelled ctx and bounded by 30 s; `--rm` then removes the
-  container (measured: about 0.1 s). A unit test checks the kill for each way a run ends, and an integration test
-  against real podman fails without it.
+  early is followed by `podman rm -f <name>`, apart from the cancelled ctx and bounded by 30 s. Not `podman kill`: a
+  client killed about 100 ms in leaves a container only "Initialized", which `podman kill` refuses ("can only kill
+  running containers"); `podman rm -f` removed it at every point tried (20, 100, 300 and 800 ms, measured). A unit
+  test checks the removal for each way a run ends, and an integration test against real podman — the early
+  cancellation included — fails without it.
+- **Background jobs were not waited for on the way out.** At a signal or EOF the process exited while async jobs were
+  still unwinding, so a job's `podman run` client died and its container stayed. serve now cancels the jobs and
+  waits for them (`drainJobs`, `job.Manager.Wait`), with tests.
+- **A cancellation was reported as `container_failed`.** It reached a job's record that way; callers now map a run's
+  error through `toolerr.ContainerFailed`, which keeps a cancellation as itself.
+- **`meta.json` was written in place.** A process ended mid-write left a torn file that made the workspace
+  unreadable; it is now written to a temporary name and renamed.
 - **A cancelled run was reported as a missing podman.** The killed client's exit code is -1, which `RunOnce` and
   `RunOnceStream` read as "podman not available". A cancellation is now returned as itself.
 - **A cancelled `create_workspace` could write a workspace without its image label.** A failed image lookup is
@@ -79,7 +95,8 @@ repository:
 
 - Modern-only clients reach it too; legacy clients are answered as before.
 - Tests run through the module's `client` (`internal/mcpserver`, `cmd`); a test against the three probe clients was
-  added. The Go e2e (`e2e/`, behind its build tag) opens the binary with the module's client instead of writing the
+  added. One stand-in writes its frames itself: the oversized-line test must send a broken frame, which no client
+  does; it is to be named in the ADR-030 §6 exemption request (issue nlink-jp/.github#2). The Go e2e (`e2e/`, behind its build tag) opens the binary with the module's client instead of writing the
   handshake itself.
 
 ## Alternatives considered
