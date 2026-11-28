@@ -94,7 +94,8 @@ const (
 	// without producing a more specific code.
 	CodeAnalysisFailed = "analysis_failed"
 	// CodeInternalError reports a bug in this server — a panic recovered at
-	// the request or job boundary. It is never the caller's fault.
+	// the job boundary (a panic in a call is the protocol layer's -32603).
+	// It is never the caller's fault.
 	CodeInternalError = "internal_error"
 
 	// Payload tools (ADR-0007). A truncated capture has no payload to

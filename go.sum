@@ -1,6 +1,8 @@
 github.com/cpuguy83/go-md2man/v2 v2.0.4/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
+github.com/nlink-jp/mcp v0.3.0 h1:BliCB8vjeLLhlkk3KlxpnUYAvqsrbcKM8Khekfz7MmI=
+github.com/nlink-jp/mcp v0.3.0/go.mod h1:zZMrI0OhABn3R2K2ISiSuo1hf2nkyJSdqrVYB/mk0M8=
 github.com/nlink-jp/pathguard v0.3.1 h1:jhZnqv9MgvDlPJ1is2V2l6bw61t4liDFowGsyjODhOU=
 github.com/nlink-jp/pathguard v0.3.1/go.mod h1:MT2qgbWWm8vTVOZ2SUSwcDS7VBAxCmrc3HTwULtWb/E=
 github.com/nlink-jp/toml v0.1.1 h1:zxmLkY1muUMABHCJlwI5wI4RQFOFVo/6Ut223/X4L8M=

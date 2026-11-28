@@ -5,30 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime/debug"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/jsonrpc"
+	mcpsrv "github.com/nlink-jp/mcp/server"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 )
-
-type toolsListResult struct {
-	Tools []Tool `json:"tools"`
-}
-
-func (s *Server) handleToolsList(req jsonrpc.Request) error {
-	// Always return a non-nil slice so the JSON has [] not null.
-	tools := s.tools
-	if tools == nil {
-		tools = []Tool{}
-	}
-	return s.writeResult(req.ID, toolsListResult{Tools: tools})
-}
-
-type toolsCallParams struct {
-	Name      string                     `json:"name"`
-	Arguments json.RawMessage            `json:"arguments"`
-	Meta      map[string]json.RawMessage `json:"_meta"`
-}
 
 // metaCtxKey carries the request's `_meta` object to tool handlers.
 type metaCtxKey struct{}
@@ -67,66 +48,51 @@ type toolsCallResult struct {
 	IsError bool           `json:"isError,omitempty"`
 }
 
-func (s *Server) handleToolsCall(ctx context.Context, req jsonrpc.Request) error {
-	var p toolsCallParams
-	if err := json.Unmarshal(req.Params, &p); err != nil {
-		return s.writeError(req.ID, jsonrpc.CodeInvalidParams, "invalid params: "+err.Error())
+// call runs one tool handler and turns what it returned into the protocol's
+// result: any value JSON-marshalled into one text block, and an error into an
+// isError result (toolError). A handler never makes this return a Go error
+// unless the result cannot be encoded at all; the protocol layer answers that
+// -32603.
+func call(ctx context.Context, h ToolHandler, _ string, args json.RawMessage, meta map[string]json.RawMessage) (*mcpsrv.Result, error) {
+	if len(meta) > 0 {
+		ctx = WithRequestMeta(ctx, meta)
 	}
-	h, ok := s.handlers[p.Name]
-	if !ok {
-		return s.writeError(req.ID, jsonrpc.CodeMethodNotFound, "unknown tool: "+p.Name)
-	}
-	if len(p.Meta) > 0 {
-		ctx = WithRequestMeta(ctx, p.Meta)
-	}
-	out, err := s.invoke(ctx, h, p.Arguments)
+	out, err := h(ctx, args)
 	if err != nil {
-		return s.writeToolError(req, err)
+		return result(toolError(err))
 	}
 	body, err := json.Marshal(out)
 	if err != nil {
-		return s.writeError(req.ID, jsonrpc.CodeInternalError, fmt.Sprintf("marshal tool result: %v", err))
+		return nil, fmt.Errorf("marshal tool result: %w", err)
 	}
-	return s.writeResult(req.ID, toolsCallResult{
-		Content: []ContentBlock{{Type: "text", Text: string(body)}},
-	})
+	return result(toolsCallResult{Content: []ContentBlock{{Type: "text", Text: string(body)}}})
 }
 
-// invoke calls a handler with a recover barrier.
-//
-// Handlers parse bytes derived from a hostile capture. A panic in one would
-// otherwise take the whole server down and drop every queued job with it, so
-// it is converted into a failed call instead.
-func (s *Server) invoke(ctx context.Context, h ToolHandler, args json.RawMessage) (out any, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			s.logger.Error("tool handler panicked", "panic", r, "stack", string(debug.Stack()))
-			err = toolerr.Newf(toolerr.CodeInternalError,
-				"the server hit a bug handling this call: %v", r)
+// result copies a tools/call payload into the protocol's shape.
+func result(r toolsCallResult) (*mcpsrv.Result, error) {
+	out := &mcpsrv.Result{IsError: r.IsError}
+	for _, b := range r.Content {
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return nil, err
 		}
-	}()
-	return h(ctx, args)
+		out.Content = append(out.Content, raw)
+	}
+	return out, nil
 }
 
-// writeToolError emits a tool error per MCP convention: a result with
+// toolError emits a tool error per MCP convention: a result with
 // isError=true and a single text content block. If err is (or wraps) a
 // *toolerr.Error, the content carries the structured {code, message, details}
 // JSON so LLM clients can branch on the code. Otherwise the plain Error()
 // string is used.
-func (s *Server) writeToolError(req jsonrpc.Request, err error) error {
+func toolError(err error) toolsCallResult {
 	var te *toolerr.Error
 	if errors.As(err, &te) {
-		body, marshalErr := json.Marshal(te)
-		if marshalErr == nil {
-			return s.writeResult(req.ID, toolsCallResult{
-				IsError: true,
-				Content: []ContentBlock{{Type: "text", Text: string(body)}},
-			})
+		if body, marshalErr := json.Marshal(te); marshalErr == nil {
+			return toolsCallResult{IsError: true, Content: []ContentBlock{{Type: "text", Text: string(body)}}}
 		}
 		// Fall through to plain text on marshal failure.
 	}
-	return s.writeResult(req.ID, toolsCallResult{
-		IsError: true,
-		Content: []ContentBlock{{Type: "text", Text: err.Error()}},
-	})
+	return toolsCallResult{IsError: true, Content: []ContentBlock{{Type: "text", Text: err.Error()}}}
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 
@@ -41,9 +42,10 @@ Transport is stdio only; HTTP/SSE is out of scope (architecture.md §8).`,
 		// Background jobs must outlive the request that started them, so they
 		// run under the command's context rather than a request one.
 		srv := newServer(cmd.Context(), cfg, podman.New(), configPath,
-			transport.NewStdioTransport(os.Stdin, os.Stdout), logger)
+			transport.NewStdioTransport(serveStdin, serveStdout), logger)
 
 		logger.Info("serving", "version", Version, "image", cfg.Container.Image)
+		// Serve returns nil for EOF and for a signal's cancellation.
 		return srv.Serve(cmd.Context())
 	},
 }
@@ -52,6 +54,13 @@ Transport is stdio only; HTTP/SSE is out of scope (architecture.md §8).`,
 // client's model reads at initialize, and every tool wired to the deps
 // newToolDeps assembles. It is separate from RunE so a test can drive the
 // served server over a transport of its own.
+// serveStdin and serveStdout are the process's streams; tests stand in for
+// them.
+var (
+	serveStdin  io.Reader = os.Stdin
+	serveStdout io.Writer = os.Stdout
+)
+
 func newServer(serverCtx context.Context, cfg config.Config, pc tools.ContainerRunner, cfgPath string,
 	tr *transport.StdioTransport, logger *slog.Logger) *mcpserver.Server {
 	srv := mcpserver.New("pcap-analyzer-mcp", Version, tr, logger)

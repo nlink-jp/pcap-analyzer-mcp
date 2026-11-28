@@ -1,7 +1,8 @@
 //go:build e2e
 
 // Package e2e drives the built binary as a real MCP client would: over stdio,
-// speaking JSON-RPC, against real podman and the real analysis image.
+// opened with nlink-jp/mcp's client (organization ADR-030 §6), against real
+// podman and the real analysis image.
 //
 // The unit tests exercise the pieces against recorded output. This exercises
 // the thing an agent actually talks to, which is where the defects that
@@ -9,25 +10,25 @@
 package e2e
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcp/client"
 )
 
-// Client is a minimal MCP client over a subprocess's stdio.
+// Client is the module's MCP client over a subprocess's stdio.
 type Client struct {
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    *bufio.Reader
-	nextID int
-	t      *testing.T
+	cmd *exec.Cmd
+	cl  *client.Client
+	t   *testing.T
 }
 
-// Start launches the server binary and completes the initialize handshake.
+// Start launches the server binary and opens it, as a dual-era client does:
+// nothing here writes the handshake by hand.
 func Start(t *testing.T, binary string, args ...string) *Client {
 	t.Helper()
 
@@ -47,24 +48,26 @@ func Start(t *testing.T, binary string, args ...string) *Client {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", binary, err)
 	}
-
-	c := &Client{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 1<<20), t: t}
-	t.Cleanup(c.Close)
-
-	if _, err := c.request("initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "e2e", "version": "1"},
-	}); err != nil {
-		t.Fatalf("initialize: %v", err)
+	conn, err := client.NewLineConn(out, in, func() { _ = cmd.Process.Kill() }, client.LineOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	c.notify("notifications/initialized")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cl, err := client.Open(ctx, conn, client.Options{Client: mcp.Implementation{Name: "e2e", Version: "1"}})
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("open: %v", err)
+	}
+	c := &Client{cmd: cmd, cl: cl, t: t}
+	t.Cleanup(c.Close)
 	return c
 }
 
 // Close shuts the server down.
 func (c *Client) Close() {
-	_ = c.in.Close()
+	_ = c.cl.Close()
 	done := make(chan struct{})
 	go func() { _ = c.cmd.Wait(); close(done) }()
 	select {
@@ -77,20 +80,14 @@ func (c *Client) Close() {
 // ToolNames returns the registered tool names.
 func (c *Client) ToolNames() []string {
 	c.t.Helper()
-	raw, err := c.request("tools/list", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := c.cl.ListTools(ctx)
 	if err != nil {
 		c.t.Fatalf("tools/list: %v", err)
 	}
-	var res struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		c.t.Fatal(err)
-	}
-	names := make([]string, 0, len(res.Tools))
-	for _, t := range res.Tools {
+	names := make([]string, 0, len(list.Tools))
+	for _, t := range list.Tools {
 		names = append(names, t.Name)
 	}
 	return names
@@ -102,25 +99,21 @@ func (c *Client) ToolNames() []string {
 func (c *Client) Call(tool string, args map[string]any) (payload map[string]any, isError bool) {
 	c.t.Helper()
 
-	raw, err := c.request("tools/call", map[string]any{"name": tool, "arguments": args})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	res, err := c.cl.CallTool(ctx, tool, args, nil)
 	if err != nil {
 		c.t.Fatalf("%s: %v", tool, err)
 	}
-	var res struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-		IsError bool `json:"isError"`
+	var block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
 	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		c.t.Fatalf("%s: decode result: %v", tool, err)
+	if len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil || block.Type != "text" {
+		c.t.Fatalf("%s: expected one text block, got %s", tool, res.Content)
 	}
-	if len(res.Content) != 1 || res.Content[0].Type != "text" {
-		c.t.Fatalf("%s: expected one text block, got %+v", tool, res.Content)
-	}
-	if err := json.Unmarshal([]byte(res.Content[0].Text), &payload); err != nil {
-		c.t.Fatalf("%s: payload is not a JSON object: %v\n%s", tool, err, res.Content[0].Text)
+	if err := json.Unmarshal([]byte(block.Text), &payload); err != nil {
+		c.t.Fatalf("%s: payload is not a JSON object: %v\n%s", tool, err, block.Text)
 	}
 	return payload, res.IsError
 }
@@ -148,55 +141,5 @@ func (c *Client) PollJob(jobID string, timeout time.Duration) map[string]any {
 		time.Sleep(50 * time.Millisecond)
 	}
 	c.t.Fatalf("job %s did not finish within %s", jobID, timeout)
-	return nil
-}
-
-func (c *Client) request(method string, params any) (json.RawMessage, error) {
-	c.nextID++
-	id := c.nextID
-	msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
-	if params != nil {
-		msg["params"] = params
-	}
-	if err := c.write(msg); err != nil {
-		return nil, err
-	}
-
-	line, err := c.out.ReadBytes('\n')
-	if err != nil {
-		return nil, fmt.Errorf("read response to %s: %w", method, err)
-	}
-	var resp struct {
-		ID     int             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(line, &resp); err != nil {
-		return nil, fmt.Errorf("decode response to %s: %w\n%s", method, err, line)
-	}
-	if resp.ID != id {
-		return nil, fmt.Errorf("response id %d does not match request %d", resp.ID, id)
-	}
-	if resp.Error != nil {
-		return nil, fmt.Errorf("jsonrpc error %d: %s", resp.Error.Code, resp.Error.Message)
-	}
-	return resp.Result, nil
-}
-
-func (c *Client) notify(method string) {
-	_ = c.write(map[string]any{"jsonrpc": "2.0", "method": method})
-}
-
-func (c *Client) write(msg any) error {
-	b, err := json.Marshal(msg)
-	if err != nil {
-		return err
-	}
-	if _, err := c.in.Write(append(b, '\n')); err != nil {
-		return err
-	}
 	return nil
 }

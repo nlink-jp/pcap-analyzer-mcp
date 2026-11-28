@@ -48,12 +48,20 @@ See docs/{en,ja}/ for the RFP, the ADRs, and the architecture document.`,
 // which never cancels — and since background jobs run under that same context
 // (ADR-0006), an uncancellable context means an uncancellable analysis.
 func Execute() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
+	if err := execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// notifyContext is signal.NotifyContext; a test stands in for it to see
+// which signals end the server.
+var notifyContext = signal.NotifyContext
+
+// execute runs the root command under the signal-aware context.
+func execute() error {
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return rootCmd.ExecuteContext(ctx)
 }
 
 func init() {
