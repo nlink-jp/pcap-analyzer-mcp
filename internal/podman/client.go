@@ -257,7 +257,7 @@ func (c *Client) RunOnce(ctx context.Context, opts RunOnceOpts) (*Result, error)
 	stdout, stderr, code, err := c.runner.Run(runCtx, c.binary, args...)
 	if runCtx.Err() != nil {
 		// The ctx killed the podman client, which leaves the container
-		// running (measured): stop it by name.
+		// behind (measured): remove it by name.
 		c.stop(ctx, name)
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -362,20 +362,23 @@ func (c *Client) runStreaming(ctx context.Context, stdout, stderr io.Writer, nam
 	return c.runner.RunStreaming(ctx, stdout, stderr, c.binary, args...)
 }
 
-// stopTimeout bounds `podman kill`, which runs apart from the call's
+// stopTimeout bounds `podman rm -f`, which runs apart from the call's
 // cancellation (that is what made it necessary).
 const stopTimeout = 30 * time.Second
 
-// stop kills the named container. Killing the `podman run` client, which is
-// what cancelling its ctx does, leaves the container running: measured with
-// podman 6.2.1 on macOS on 2026-11-28, a container whose client was killed was
-// still up 10 s later, and `podman kill` by name ended it (and --rm removed
-// it) in about 0.1 s. A container that already ended answers "no such
-// container", which is the outcome wanted.
+// stop removes the named container, killing it if it runs. Killing the
+// `podman run` client, which is what cancelling its ctx does, leaves the
+// container behind: measured with podman 6.2.1 on macOS on 2026-11-28, a
+// container whose client was killed was still up 10 s later. Killed about
+// 100 ms after it started, the client left a container only "Initialized",
+// which `podman kill` refuses ("can only kill running containers"); `podman
+// rm -f` by name removed it in every case tried (20, 100, 300 and 800 ms). A
+// container that already ended answers "no such container", which is the
+// outcome wanted.
 func (c *Client) stop(ctx context.Context, name string) {
 	kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
-	_, _, _, _ = c.runner.Run(kctx, c.binary, "kill", name)
+	_, _, _, _ = c.runner.Run(kctx, c.binary, "rm", "-f", name)
 }
 
 // containerName is a name no other run can have: the prefix says whose it

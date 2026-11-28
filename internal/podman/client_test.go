@@ -222,7 +222,7 @@ func (b *blockingRunner) RunStreaming(ctx context.Context, stdout, _ io.Writer, 
 }
 
 // runName is the --name the run was given; killed reports whether that name
-// was then handed to `podman kill`.
+// was then handed to `podman rm -f`.
 func (b *blockingRunner) runName(t *testing.T) (name string, killed bool) {
 	t.Helper()
 	b.mu.Lock()
@@ -238,7 +238,7 @@ func (b *blockingRunner) runName(t *testing.T) (name string, killed bool) {
 		t.Fatalf("the run carried no container name: %v", b.calls)
 	}
 	for _, c := range b.calls {
-		if len(c) == 3 && c[1] == "kill" && c[2] == name {
+		if len(c) == 4 && c[1] == "rm" && c[2] == "-f" && c[3] == name {
 			killed = true
 		}
 	}

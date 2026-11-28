@@ -102,6 +102,16 @@ func TestARunEndedEarlyLeavesNoContainer(t *testing.T) {
 			}
 			return nil
 		}},
+		{"cancellation before the container runs", func(c *Client) error {
+			// About 100 ms in, the client has made a container that is only
+			// "Initialized", which `podman kill` refuses (measured).
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+			if _, err := c.RunOnce(ctx, opts); !errors.Is(err, context.Canceled) {
+				return errors.New("want the cancellation, got " + errString(err))
+			}
+			return nil
+		}},
 		{"early stop", func(c *Client) error {
 			res, err := c.RunOnceStream(context.Background(), opts, func(r io.Reader) error {
 				_, err := r.Read(make([]byte, 8))
@@ -122,7 +132,7 @@ func TestARunEndedEarlyLeavesNoContainer(t *testing.T) {
 			}
 			name := <-rr.names
 			if !gone(t, name) {
-				_ = exec.Command("podman", "kill", name).Run()
+				_ = exec.Command("podman", "rm", "-f", name).Run()
 				t.Fatalf("container %s was still there 10 s after the run ended", name)
 			}
 		})
