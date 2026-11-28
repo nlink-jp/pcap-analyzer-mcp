@@ -22,6 +22,8 @@ type fakeRunner struct {
 	exitCode int
 	runErr   error
 	imageID  string
+	// atImageID, when set, runs as ImageID is asked: a test cancels there.
+	atImageID func()
 }
 
 func (f *fakeRunner) RunOnce(_ context.Context, opts podman.RunOnceOpts) (*podman.Result, error) {
@@ -32,7 +34,13 @@ func (f *fakeRunner) RunOnce(_ context.Context, opts podman.RunOnceOpts) (*podma
 	return &podman.Result{Stdout: []byte(f.stdout), ExitCode: f.exitCode}, nil
 }
 
-func (f *fakeRunner) ImageID(_ context.Context, _ string) (string, error) {
+func (f *fakeRunner) ImageID(ctx context.Context, _ string) (string, error) {
+	if f.atImageID != nil {
+		f.atImageID()
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	return f.imageID, nil
 }
 
@@ -167,6 +175,23 @@ func TestCreateUsesAFixedContainerPath(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(r.lastOpts.Cmd, " "), EvidenceMount) {
 		t.Errorf("capinfos should target %s: %v", EvidenceMount, r.lastOpts.Cmd)
+	}
+}
+
+// A call cancelled while the image is labelled writes no meta.json: the
+// missing label is the cancellation's, not a fact about the image, and a
+// workspace recorded without it would read as complete.
+func TestCreateCancelledAtTheImageLabelWritesNoWorkspace(t *testing.T) {
+	m, r, pcap, root := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.atImageID = cancel
+	if ws, err := m.Create(ctx, pcap, root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create = %+v, %v; want the cancellation", ws, err)
+	}
+	metas, _ := filepath.Glob(filepath.Join(root, "*", "meta.json"))
+	if len(metas) != 0 {
+		t.Errorf("a cancelled Create wrote %v", metas)
 	}
 }
 

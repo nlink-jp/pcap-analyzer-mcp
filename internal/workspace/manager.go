@@ -129,6 +129,12 @@ func (m *Manager) Create(ctx context.Context, pcapPath, root string) (*Workspace
 	}
 
 	imageID, err := m.podman.ImageID(ctx, m.cfg.Container.Image)
+	if ctx.Err() != nil {
+		// A cancelled call writes no workspace: the label is missing
+		// because the call stopped, not because podman could not say
+		// (server-migration §5).
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		// The analysis already ran; not being able to label it is worth
 		// recording but not worth discarding the workspace over.
