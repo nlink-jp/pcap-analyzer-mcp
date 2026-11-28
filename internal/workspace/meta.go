@@ -70,7 +70,24 @@ func (m *Meta) Write(dir string) error {
 		return fmt.Errorf("marshal meta: %w", err)
 	}
 	b = append(b, '\n')
-	if err := os.WriteFile(filepath.Join(dir, MetaFile), b, 0o600); err != nil {
+	// Written to a temporary name and renamed, so a process ended mid-write (a
+	// SIGTERM past the shutdown grace) leaves the old meta.json or none, never
+	// a torn one that makes the workspace unreadable.
+	tmp, err := os.CreateTemp(dir, MetaFile+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("write meta: %w", err)
+	}
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write meta: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write meta: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, MetaFile)); err != nil {
+		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("write meta: %w", err)
 	}
 	return nil

@@ -388,3 +388,22 @@ func TestEveryWorkspaceEntryJudgesTheDirectoryFirst(t *testing.T) {
 		t.Error("a Manager without a check loaded a workspace")
 	}
 }
+
+// meta.json is placed whole: written under a temporary name and renamed, at
+// mode 0600, with no temporary file left beside it.
+func TestMetaIsWrittenWhole(t *testing.T) {
+	dir := t.TempDir()
+	m := &Meta{SchemaVersion: MetaSchemaVersion, WorkspaceID: "w"}
+	for i := 0; i < 2; i++ { // a second write replaces the first
+		if err := m.Write(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != MetaFile {
+		t.Fatalf("dir holds %v, %v; want only %s", entries, err, MetaFile)
+	}
+	if st, _ := os.Stat(filepath.Join(dir, MetaFile)); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode().Perm())
+	}
+}
