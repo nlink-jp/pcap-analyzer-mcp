@@ -7,7 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The MCP server speaks both eras of the protocol** (ADR-0011): the
+  2026-07-28 revision, whose clients probe with `server/discover`, as well as
+  the earlier `initialize` handshake (2025-11-25, 2025-06-18, 2024-11-05; it was
+  fixed at 2024-11-05). The protocol layer is now the organization's shared
+  module nlink-jp/mcp (organization ADR-030); the tools, their results and the
+  instructions are unchanged.
+
 ### Changed
+
+- Protocol details now follow the module:
+  - an unknown tool is -32602 (it was -32601); `ping` is answered `{}` (it was
+    -32601);
+  - `tools/list`, `tools/call` and unknown methods before `initialize` are
+    refused with -32602;
+  - `arguments` that is not an object is refused with -32602;
+  - a request with `"id":null` gets -32600 (it was silent, as a notification);
+  - a line may be up to 16 MiB (it was 1 MiB); a longer one gets one -32600
+    and reading goes on (see Fixed); a blank line is skipped (it got -32700);
+    a batch gets -32600; a line that is not JSON is answered "parse error";
+  - a failed write to stdout stops the server (it was logged and reading went
+    on);
+  - a panic in a call is answered -32603 and the server goes on (it was an
+    `internal_error` result); a panic in a background job is still a failed
+    job with `internal_error`;
+  - up to 256 calls wait behind a running one; more are refused with -32603
+    "server busy";
+  - `notifications/cancelled` now cancels a synchronous call: its container is
+    stopped and the call is not answered; a `create_workspace` cancelled
+    writes no workspace. A background job is not cancelled with the call that
+    started it;
+  - SIGINT and SIGTERM end the server even while it waits for input: the
+    running call is cancelled and the server exits within the module's
+    shutdown grace (5 s).
+
+  Requests piped in are still all answered before the server exits at end of
+  input.
 
 - `make package` runs `govulncheck ./...` first (`make vuln`) and stops on a
   finding, so a release cannot be built past one.
@@ -15,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the environment `build-all` builds each with. It scanned the host's
   build alone, so an advisory in a Linux- or Windows-only package could not
   stop a release.
+
+### Fixed
+
+- A container whose run ended early — at its time limit, at a query's row
+  limit, or by a cancellation — kept running: stopping the run killed the
+  `podman run` client, not the container (measured). Every run is now named
+  and stopped by name.
+- A cancelled run was reported as "podman not available".
+- A line over the frame limit made the server write "parse error" without end
+  (about 200,000 lines in two seconds); it is answered once now.
 
 ## [0.6.5] - 2026-11-04
 

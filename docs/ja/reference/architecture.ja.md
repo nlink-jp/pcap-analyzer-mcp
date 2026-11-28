@@ -25,13 +25,13 @@
 │  MCP クライアント    │  Claude Code / Cowork / Claude Desktop
 │  （エージェント）    │
 └──────────┬──────────┘
-           │ stdio (JSON-RPC 2.0 / MCP 2024-11-05)
+           │ stdio (JSON-RPC 2.0 / MCP 新旧両方の時代 — nlink-jp/mcp、ADR-0011)
 ┌──────────▼──────────────────────────────────────────┐
 │  pcap-analyzer-mcp (Go, ホストプロセス)              │
 │                                                      │
-│  internal/transport   stdio 読み書き                 │
-│  internal/jsonrpc     JSON-RPC 2.0                   │
-│  internal/mcpserver   ツールルーティング              │
+│  nlink-jp/mcp         プロトコル（行・両方の時代）   │
+│  internal/transport   stdin / stdout の入れ物        │
+│  internal/mcpserver   ツールの登録（薄い層）         │
 │  internal/toolerr     構造化エラー                    │
 │  internal/job         非同期ジョブ (ADR-0006)         │
 │  internal/workspace   ws 生成・meta.json・podman 起動 │

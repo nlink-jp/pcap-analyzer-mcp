@@ -147,6 +147,17 @@ over a packet table, narrow first and hand the rows to
 Every response reports `matched` (how many packets the filter hit) alongside
 `returned`, so it is always clear whether a filter needs tightening.
 
+A client that cancels a synchronous call stops it: its container is stopped
+and nothing is left behind. A call that hits its time limit, or a query that
+stops at its row limit, stops its container the same way.
+
+The server speaks both eras of the MCP protocol: the 2026-07-28 revision
+(clients that probe with `server/discover`) and the earlier `initialize`
+handshake (2025-11-25, 2025-06-18, 2024-11-05), through the organization's
+module [nlink-jp/mcp](https://github.com/nlink-jp/mcp). Requests piped in are
+all answered before the server exits at end of input.
+([ADR-0011](docs/en/adr/0011-mcp-through-nlink-jp-mcp.md))
+
 ## Handling untrusted captures
 
 Captures under investigation are, by definition, attacker-influenced. Two

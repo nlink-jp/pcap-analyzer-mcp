@@ -42,9 +42,8 @@ darwin is **arm64 only** (no amd64, no universal) per CONVENTIONS.md
 | `internal/config/` | config.toml loading (explicit → env → `~/.config/pcap-analyzer-mcp/config.toml`, never the cwd), single `Validate()` path | A ✅ |
 | `runtime/` | tshark image Dockerfile + `go:embed` + the static `describe_runtime` manifest | C ✅ |
 | `internal/podman/` | podman CLI wrapper (build / inspect / machine / mount probe) | C ✅ |
-| `internal/transport/` | MCP stdio JSON-RPC framing | B ✅ |
-| `internal/jsonrpc/` | JSON-RPC 2.0 types | B ✅ |
-| `internal/mcpserver/` | MCP protocol (initialize, tools/list, tools/call) | B ✅ |
+| `internal/transport/` | Holds the stdin and stdout the server is served over (framing is nlink-jp/mcp's) | B ✅, ADR-0011 |
+| `internal/mcpserver/` | Thin layer over nlink-jp/mcp's `server.ToolServer` (both MCP eras): `RegisterTool` / `RequestMeta`; `SetInstructions` fills the MCP `instructions` | B ✅, ADR-0011 |
 | `internal/toolerr/` | Structured `{code, message, details}` tool errors | B ✅ |
 | `internal/workdir/` | The caller's work directory: argument → request `_meta` → error, its validation, and the input blacklist (ADR-0008) | — |
 | `internal/workspace/` | Workspace creation, `meta.json`, capinfos parsing, path validation | D ✅ |
@@ -80,7 +79,7 @@ darwin is **arm64 only** (no amd64, no universal) per CONVENTIONS.md
 `describe_workspace` is the free one — it reads the `capinfos` cache and starts
 no container. Expect it to be the most-called tool.
 
-The MCP `instructions` sent at initialize are `tools.Instructions` in
+The MCP `instructions` a client receives when it opens the server are `tools.Instructions` in
 `internal/tools/usage.go`, set by `newServer` in `cmd/serve.go` (the only place
 the served server is built). They state the work-directory contract and point
 at `get_usage`. The tools that take no `work_dir` are named through the
@@ -102,6 +101,9 @@ mentions, fails the tests until the instructions are updated.
 - Time values are returned as **epoch plus UTC ISO-8601**, never local-formatted.
 - **`CountArgs` must emit a header row.** The same reader parses queries and the count pass; without `-E header=y` the first packet is eaten as column names and every `matched` is one short. There is a regression test.
 - **A row limit kills the container on purpose.** `StreamResult.Stopped` says so — treat a non-zero exit as tshark's fault only when `Stopped` is false, or every limited query reports a container failure.
+- **Killing `podman run` does not stop the container.** Cancelling its ctx kills the podman client and leaves the container running (measured 2026-11-28, podman 6.2.1 on macOS: still up 10 s later). Every run is named (`--name pcap-analyzer-<random>`), and an early stop, a time limit or a cancellation ends with `podman kill <name>`, run apart from the cancelled ctx (ADR-0011). `internal/podman/integration_test.go` fails without it.
+- **A cancellation is not a soft failure** (server-migration §5). `notifications/cancelled` cancels a synchronous call; `RunOnce`/`RunOnceStream` return the ctx's error (not `ErrNotInstalled` for the killed client's -1), and `workspace.Create` writes no `meta.json` once cancelled.
+- **The MCP protocol is nlink-jp/mcp's** (ADR-0011, organization ADR-030 §6). Nothing outside the module handles `initialize` or `server/discover`; tests and the e2e client open the server with the module's `client`. A panic in a call is the module's -32603; `internal/job` still recovers a panic in a background job as `internal_error`.
 - **`rows` is a pointer.** An empty result must serialize as `[]`; under `omitempty` a plain slice vanishes and becomes indistinguishable from a result that carried no rows for another reason.
 - **Background jobs must not inherit the request context.** It is cancelled the moment the job id is returned; `Deps.ServerCtx` is what they run under.
 - **Payload must stay inside `payload.Untrusted`.** It redacts in `String`/`LogValue`, so nothing leaks through a log line or an error. `Reveal()` is the only way out — grep for it to audit every such site.

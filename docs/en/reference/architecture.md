@@ -25,13 +25,13 @@ Following `feedback_single_binary_subcommand`, one binary hosts four subcommands
 │    MCP client       │  Claude Code / Cowork / Claude Desktop
 │     (the agent)     │
 └──────────┬──────────┘
-           │ stdio (JSON-RPC 2.0 / MCP 2024-11-05)
+           │ stdio (JSON-RPC 2.0 / MCP, both eras — nlink-jp/mcp, ADR-0011)
 ┌──────────▼──────────────────────────────────────────────┐
 │  pcap-analyzer-mcp (Go, host process)                    │
 │                                                          │
-│  internal/transport   stdio read/write                   │
-│  internal/jsonrpc     JSON-RPC 2.0                       │
-│  internal/mcpserver   tool routing                       │
+│  nlink-jp/mcp         protocol: framing, both eras       │
+│  internal/transport   holds stdin / stdout               │
+│  internal/mcpserver   tool registration (thin layer)     │
 │  internal/toolerr     structured errors                  │
 │  internal/job         async jobs (ADR-0006)              │
 │  internal/workspace   ws creation, meta.json, podman     │
