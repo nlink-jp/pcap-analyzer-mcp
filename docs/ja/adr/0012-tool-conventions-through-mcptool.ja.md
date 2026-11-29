@@ -41,7 +41,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.6 まで）に従�
 
 4. **コードの付け直し（同じ写しの不具合）**:
    - ワークスペースのディレクトリが作れない・読めない・消せない、`meta.json` が書けない、取り出しの作業用ディレクトリが作れない、取り出したオブジェクトの置き場が作れない・読めない: `invalid_arguments`（取り出しは `analysis_failed`）で返していた。呼び手の誤りではないので `workspace_failed` にする。
-   - `meta.json` があるのに読めない（権限、I/O の誤り）: `workspace_not_found` で返していた。`workspace_failed` にする。無いとき、`<work_dir>/<workspace_id>` が普通のファイルのとき（ENOTDIR）、`meta.json` がディレクトリのとき（EISDIR）、壊れているとき、版が新しいときは `workspace_not_found` のまま。どれも呼び手が違う id を挙げたので、再試行では直らない。
+   - `meta.json` があるのに読めない（権限、I/O の誤り）: `workspace_not_found` で返していた。`workspace_failed` にする。無いとき、`<work_dir>/<workspace_id>` が普通のファイルのとき（ENOTDIR）、`meta.json` がディレクトリのとき（OS ごとに誤りが違うので `Stat` で見る）、壊れているとき、版が新しいときは `workspace_not_found` のまま。どれも呼び手が違う id を挙げたので、再試行では直らない。
    - 行を JSON にできない、作業用ディレクトリの固定名を作れない、`work_dir` を絶対パスにできない: `invalid_arguments` で返していた。サーバの中の失敗なので `internal_error` にする。
 5. **`get_usage`（mcptool の設計 §5.1）**: 答えを平文にする。中身は `usageDoc` のまま、節ごとの見出しと 1 行ずつの項目で書き出す（`usageText`。地図の項目は名前の順）。いままでは地図をそのまま JSON で返していた。誤りの表に `invalid_arguments`（引数の名前の読み方）・`missing_argument`・`invalid_workspace_id`・`workspace_failed`・`tshark_failed`・`internal_error` の行を足し、表の試験を `toolerr` のソースから読む形にする。
 6. **work_dir（方針 §2.4）**: リゾルバは `cmd` の `workDirResolver` で `mcptool/workdir.New(pgwd.Options{Protected: …, RequiredHint: …})` として作る。守る場所（`serverOwnedDirs` の各ディレクトリを `pathguard.ServerDir`）と `RequiredHint` の文はいまのまま。`internal/workdir` は消す。
@@ -60,7 +60,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.6 まで）に従�
    - 信号が来たらすぐにジョブを止める（`stopJobsOnSignal`。いままでジョブの ctx が信号で取り消されたのと同じ）。`serve.Run` がジョブを止めるのは `Serve` が戻ってからで、動いている呼び出しがあると猶予の 35 秒まで遅れる。その間に空いた走り手が待ち行列のジョブを取り、流し終える間に消すだけのコンテナを起こすのを防ぐ。入力の終わりでは信号の ctx は終わらず、`serve.Run` が止める。
 9. **試験（方針 §5）**: 既存の試験の `call` は、本物の `Register` で組んだサーバを `tooltest` で開いて呼ぶ形にした。足す試験は次のとおり。
    - 探り 3 種とスキーマの契約、全ツールの未知の名前と大文字小文字の違う名前の断り、引数の誤りの答えの丸ごとの比較。
-   - `check_job` の状態ごとの答え（別のタイムゾーンの時刻を UTC で答えることも）、受け付けなかったジョブの文、止めたジョブの `cancelled`、本物の panic の `internal_error`、同時に走るのが `max_concurrent` までであること、終わったジョブを 32 まで残すこと、信号ですぐにジョブを止めること。
+   - `check_job` の状態ごとの答え（別のタイムゾーンの時刻を UTC で答えることも）、受け付けなかったジョブの文、止めたジョブの `cancelled`、本物の panic の `internal_error`、同時に走るのが `max_concurrent` までであること、終わったジョブを 32 まで残すこと、信号ですぐにジョブを止めること（`serve` がその呼び出しを持つことも AST で）。
    - `get_usage` が平文で全ての節を持ち、表が全てのコード（ソースから読む）を挙げること。
    - 読めない `work_dir` と `meta.json` の `workspace_failed`、普通のファイルを指す id とディレクトリの `meta.json` の `workspace_not_found`。
    - `serve.Options`、既定の選択肢と `ShutdownGrace`（AST）、猶予がコンテナの後片づけの上限を超えること、ログの行き先。
