@@ -7,16 +7,14 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"io"
-	"strings"
+
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/workdir"
 
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/podman"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
 )
 
@@ -32,29 +30,38 @@ type Deps struct {
 	Cfg       config.Config
 	Podman    ContainerRunner
 	Workspace *workspace.Manager
-	Jobs      *job.Manager
+	Jobs      *job.Manager[Progress]
 
 	// WorkDir resolves and validates the per-call work directory: the
 	// argument, then the request's _meta, then an error (ADR-0008 §2).
 	// The zero value works.
 	WorkDir workdir.Resolver
-
-	// ServerCtx outlives any single request. Background jobs run under it,
-	// because the request context is cancelled as soon as the job id is
-	// returned (ADR-0006).
-	ServerCtx context.Context
 }
 
 // Register installs every tool on the server.
-func Register(srv *mcpserver.Server, d *Deps) {
+func Register(ms *mcptool.Server, d *Deps) error {
 	for _, t := range d.all() {
-		srv.RegisterTool(t.desc, t.handler)
+		if err := t.add(ms, t.desc); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
+// registration is a tool's descriptor and how to add it: typed for a tool
+// with arguments (mcptool decodes them before it runs), noArgs for one
+// without (ADR-0012).
 type registration struct {
-	desc    mcpserver.Tool
-	handler mcpserver.ToolHandler
+	desc mcptool.Tool
+	add  func(*mcptool.Server, mcptool.Tool) error
+}
+
+func typed[A any](f func(context.Context, A) (any, error)) func(*mcptool.Server, mcptool.Tool) error {
+	return func(ms *mcptool.Server, t mcptool.Tool) error { return mcptool.Add(ms, t, f) }
+}
+
+func noArgs(f func(context.Context) (any, error)) func(*mcptool.Server, mcptool.Tool) error {
+	return func(ms *mcptool.Server, t mcptool.Tool) error { return mcptool.AddNoArgs(ms, t, f) }
 }
 
 func (d *Deps) all() []registration {
@@ -74,31 +81,10 @@ func (d *Deps) all() []registration {
 	}
 }
 
-// decode unmarshals tool arguments strictly, so a misspelled argument is
-// reported instead of silently ignored.
-func decode(raw json.RawMessage, dst any) error {
-	if len(raw) == 0 {
-		raw = json.RawMessage("{}")
-	}
-	dec := json.NewDecoder(bytesReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		msg := err.Error()
-		for _, old := range retiredWorkDirNames {
-			if strings.Contains(msg, `unknown field "`+old+`"`) {
-				return toolerr.Newf(toolerr.CodeWorkDirRequired,
-					"%q was renamed to work_dir: pass the absolute path of a directory you can read back", old)
-			}
-		}
-		return toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
-	}
-	return nil
-}
-
 // retiredWorkDirNames are the spellings the work-directory argument carried
-// across the fleet before organization ADR-021 settled on work_dir. A caller
-// working from an older manual is told the new name rather than left to guess
-// from "unknown field": the rename is ours.
+// across the fleet before organization ADR-021 settled on work_dir. No schema
+// or description may carry one (the contract tests); a call that sends one is
+// refused as an unknown argument, by name, like any other (ADR-0012).
 var retiredWorkDirNames = []string{"workspace_root", "workspaceRoot", "workspace_dir"}
 
 // runOpts builds the container options shared by every analysis run: no

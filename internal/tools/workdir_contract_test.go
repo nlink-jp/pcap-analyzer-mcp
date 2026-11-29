@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/tooltest"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 )
 
 // The work-directory contract (organization ADR-021, project ADR-0008) is a
@@ -64,17 +66,17 @@ func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 	}
 }
 
-// The rename is ours, so a caller working from an older manual recovers in one
-// turn rather than re-reading the schema to guess what "unknown field" meant.
-func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
+// A retired spelling is an unknown argument like any other, named in
+// details.argument (ADR-0012; mcptool design §5.1): it was answered
+// work_dir_required naming the new one before. The schemas and the manual
+// name only work_dir, so the refusal points the caller back at them.
+func TestARetiredSpellingIsAnUnknownArgument(t *testing.T) {
 	d := newDeps(&fakeRunner{})
 	for _, old := range retiredWorkDirNames {
 		_, err := call(t, d, "list_workspaces", map[string]any{old: t.TempDir()})
-		if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
-			t.Errorf("%s: err = %v, want work_dir_required", old, err)
-		}
-		if err != nil && !strings.Contains(err.Error(), "work_dir") {
-			t.Errorf("%s: error does not name the new argument: %v", old, err)
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != old {
+			t.Errorf("%s: err = %v, want invalid_arguments naming it", old, err)
 		}
 	}
 }
@@ -88,22 +90,21 @@ func TestWorkDirComesFromRequestMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := mcpserver.WithRequestMeta(context.Background(),
-		map[string]json.RawMessage{workdir.MetaKey: hint})
-
-	args, err := json.Marshal(map[string]any{})
+	r, err := tooltest.Open(t, server(d)).CallTool(context.Background(), "list_workspaces",
+		json.RawMessage(`{}`), map[string]any{workdir.MetaKey: json.RawMessage(hint)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := find(t, d, "list_workspaces").handler(ctx, args)
-	if err != nil {
-		t.Fatalf("list_workspaces with only a _meta work dir: %v", err)
+	var b struct{ Text string }
+	_ = json.Unmarshal(r.Content[0], &b)
+	if r.IsError {
+		t.Fatalf("list_workspaces with only a _meta work dir: %s", b.Text)
 	}
-	m, ok := out.(map[string]any)
-	if !ok {
-		t.Fatalf("result is %T", out)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(b.Text), &m); err != nil {
+		t.Fatal(err)
 	}
-	if m["count"] != 0 {
+	if m["count"] != float64(0) {
 		t.Errorf("count = %v, want 0 for an empty work dir", m["count"])
 	}
 }
@@ -120,7 +121,7 @@ func TestWorkDirValidationCodes(t *testing.T) {
 	}
 	for dir, want := range cases {
 		_, err := call(t, d, "list_workspaces", map[string]any{"work_dir": dir})
-		if !errors.Is(err, toolerr.New(want, "")) {
+		if !errors.Is(err, mcptool.NewError(want, "")) {
 			t.Errorf("work_dir %q: got %v, want %s", dir, err, want)
 		}
 	}

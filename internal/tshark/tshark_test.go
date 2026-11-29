@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 )
 
@@ -282,10 +284,10 @@ const badFilterMsg = `tshark: Left side of "==" expression must be a field or fu
 
 func TestClassifyFilterError(t *testing.T) {
 	err := ClassifyError(2, badFilterMsg)
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidDisplayFilter, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidDisplayFilter, "")) {
 		t.Fatalf("want invalid_display_filter, got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	errors.As(err, &te)
 
 	if te.Details["expression"] != "tcp.flags.zyn == 1" {
@@ -303,7 +305,7 @@ func TestClassifyFilterError(t *testing.T) {
 func TestClassifyFilterErrorMidExpression(t *testing.T) {
 	msg := "tshark: \"=\" was unexpected in this context.\n    tcp.port = 80\n             ^"
 	err := ClassifyError(2, msg)
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		t.Fatal(err)
 	}
@@ -315,10 +317,10 @@ func TestClassifyFilterErrorMidExpression(t *testing.T) {
 // Not every filter error carries a caret; the classification must still hold.
 func TestClassifyFilterErrorWithoutCaret(t *testing.T) {
 	err := ClassifyError(2, "tshark: Unexpected end of filter expression.")
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidDisplayFilter, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidDisplayFilter, "")) {
 		t.Fatalf("got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	errors.As(err, &te)
 	if _, ok := te.Details["column"]; ok {
 		t.Error("no caret means no column should be claimed")
@@ -327,7 +329,7 @@ func TestClassifyFilterErrorWithoutCaret(t *testing.T) {
 
 func TestClassifyInvalidFields(t *testing.T) {
 	err := ClassifyError(2, "tshark: Some fields aren't valid:\n\tnosuch.field\n\talso.bad")
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		t.Fatal(err)
 	}
@@ -343,10 +345,10 @@ func TestClassifyInvalidFields(t *testing.T) {
 // An unrelated failure must not be blamed on the agent's filter.
 func TestClassifyUnknownFailure(t *testing.T) {
 	err := ClassifyError(2, "tshark: The file \"/evidence/capture\" appears to be damaged.")
-	if !errors.Is(err, toolerr.New(toolerr.CodeTsharkFailed, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeTsharkFailed, "")) {
 		t.Fatalf("want tshark_failed, got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	errors.As(err, &te)
 	if te.Details["exit_code"] != 2 {
 		t.Errorf("exit code should reach the agent: %v", te.Details)

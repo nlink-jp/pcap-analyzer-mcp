@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 )
 
 // workspaceIDPattern constrains an id to characters that are safe both as a
@@ -18,10 +20,10 @@ var workspaceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // ValidateWorkspaceID checks the syntax of an agent-supplied workspace id.
 func ValidateWorkspaceID(id string) error {
 	if id == "" {
-		return toolerr.New(toolerr.CodeMissingArgument, "workspace_id is required")
+		return mcptool.NewError(toolerr.CodeInvalidArguments, "workspace_id is required").With("argument", "workspace_id")
 	}
 	if !workspaceIDPattern.MatchString(id) {
-		return toolerr.Newf(toolerr.CodeInvalidWorkspaceID,
+		return mcptool.Errorf(toolerr.CodeInvalidWorkspaceID,
 			"workspace_id must match %s", workspaceIDPattern.String()).
 			WithDetails(map[string]any{"workspace_id": id})
 	}
@@ -40,11 +42,11 @@ func WorkspacePath(root, id string) (string, error) {
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodeInvalidArguments, "work_dir: %v", err)
+		return "", mcptool.Errorf(toolerr.CodeInternalError, "work_dir: %v", err)
 	}
 	joined := filepath.Join(absRoot, id)
 	if filepath.Dir(joined) != filepath.Clean(absRoot) {
-		return "", toolerr.Newf(toolerr.CodeInvalidWorkspaceID,
+		return "", mcptool.Errorf(toolerr.CodeInvalidWorkspaceID,
 			"workspace_id escapes work_dir").
 			WithDetails(map[string]any{"workspace_id": id})
 	}
@@ -70,7 +72,7 @@ func WorkspacePath(root, id string) (string, error) {
 // Existence is then asked of the place, not re-walked from the spelling.
 func ResolveInput(path string) (string, error) {
 	if path == "" {
-		return "", toolerr.New(toolerr.CodeMissingArgument, "pcap_path is required")
+		return "", mcptool.NewError(toolerr.CodeInvalidArguments, "pcap_path is required").With("argument", "pcap_path")
 	}
 	where := workdir.Where(path)
 	if err := refused(path, where); err != nil {
@@ -78,12 +80,12 @@ func ResolveInput(path string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(where)
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodePcapUnreadable, "%v", err).
+		return "", mcptool.Errorf(toolerr.CodePcapUnreadable, "%v", err).
 			WithDetails(map[string]any{"pcap_path": path})
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
-		return "", toolerr.Newf(toolerr.CodePcapUnreadable, "%v", err)
+		return "", mcptool.Errorf(toolerr.CodePcapUnreadable, "%v", err)
 	}
 	// It resolved somewhere other than it was placed: it changed in between.
 	// Judge where it now leads.
@@ -104,7 +106,7 @@ func ResolveInput(path string) (string, error) {
 // would say which entries exist and where they lead.
 func refused(path, where string) error {
 	if why := workdir.Sensitive(path, where); why != "" {
-		return toolerr.Newf(toolerr.CodePathNotAllowed,
+		return mcptool.Errorf(toolerr.CodePathNotAllowed,
 			"%s is refused: %s", path, why).
 			WithDetails(map[string]any{"pcap_path": path})
 	}

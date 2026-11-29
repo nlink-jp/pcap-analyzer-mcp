@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0012, organization ADR-031): arguments are decoded
+  by mcptool, errors are its `{code, message, details}`, the background jobs
+  run on its job manager, and `serve.Run` stops and drains them on the way
+  out.
+  - An argument error names the argument in `details.argument`. A required
+    argument left out is `missing_argument`; an empty `workspace_id`,
+    `pcap_path` or `protocol` is `invalid_arguments` (it was
+    `missing_argument`), and so is an empty `check_job` `job_id` (it was
+    `job_not_found`).
+  - An unknown name, a name in another case or a wrong type is
+    `invalid_arguments` in mcptool's wording; `get_usage` and
+    `describe_runtime` refuse an unknown name; a retired work_dir spelling
+    (`workspace_root` and the others) is an unknown name (it was
+    `work_dir_required`).
+  - `get_usage` answers plain text, a heading per section (it was the
+    manual as a JSON object).
+  - A job the server stopped reads `cancelled` (it was `failed`), with the
+    same message and code.
+  - A synchronous call running when a signal arrives has 35 s to remove its
+    container (the shutdown grace was 5 s; the bound on `podman rm -f` is
+    30 s). ADR-0011's accepted gap is closed.
+  - `<`, `>` and `&` arrive unescaped in results and error texts.
+
+### Fixed
+
+- A name in another case was accepted, and the two tools that read no
+  argument accepted any.
+- A job's panic sent its stack to the client in the error message; the
+  stack now goes only to the server's log.
+- I/O failures came back as `invalid_arguments` (an unreadable `meta.json`
+  as `workspace_not_found`, the extraction store as `analysis_failed`) and
+  failures inside the server as `invalid_arguments`. They are the new
+  `workspace_failed` and `internal_error`.
+- `missing_argument`, `invalid_workspace_id`, `tshark_failed` and
+  `internal_error` were returned but missing from the manual's error table;
+  `object_too_large` was declared and never returned, and is gone.
+
+### Dependencies
+
+- `github.com/nlink-jp/mcptool` v0.1.6 is added; `github.com/nlink-jp/mcp`
+  becomes v0.4.0 (mcptool requires it).
+
 ## [0.7.0] - 2026-11-28
 
 ### Added

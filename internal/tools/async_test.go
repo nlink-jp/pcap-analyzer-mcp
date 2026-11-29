@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 )
 
@@ -48,7 +49,7 @@ func TestAsyncStillValidatesSynchronously(t *testing.T) {
 		"work_dir":     t.TempDir(),
 		"async":        true,
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkspaceNotFound, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkspaceNotFound, "")) {
 		t.Fatalf("want workspace_not_found up front, got %v", err)
 	}
 }
@@ -59,7 +60,7 @@ func TestAsyncFormatValidationIsSynchronous(t *testing.T) {
 		"workspace_id": "x-00000000", "work_dir": t.TempDir(),
 		"format": "parquet", "async": true,
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Errorf("want invalid_arguments before any job is created, got %v", err)
 	}
 }
@@ -69,7 +70,7 @@ func TestAsyncFormatValidationIsSynchronous(t *testing.T) {
 func TestDispatchSynchronousPath(t *testing.T) {
 	d := newDeps(&fakeRunner{})
 	out, err := d.dispatch(context.Background(), false, "x",
-		func(_ context.Context, _ func(job.Progress)) (any, error) { return "direct", nil })
+		func(_ context.Context, _ func(Progress)) (any, error) { return "direct", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestDispatchAsyncReturnsAPollableEnvelope(t *testing.T) {
 	done := make(chan struct{})
 
 	out, err := d.dispatch(context.Background(), true, "query_packets",
-		func(_ context.Context, _ func(job.Progress)) (any, error) {
+		func(_ context.Context, _ func(Progress)) (any, error) {
 			close(done)
 			return map[string]string{"answer": "42"}, nil
 		})
@@ -115,7 +116,7 @@ func TestJobOutlivesTheRequestContext(t *testing.T) {
 
 	started := make(chan struct{})
 	out, err := d.dispatch(reqCtx, true, "x",
-		func(runCtx context.Context, _ func(job.Progress)) (any, error) {
+		func(runCtx context.Context, _ func(Progress)) (any, error) {
 			close(started)
 			<-time.After(30 * time.Millisecond)
 			// If the request context had been inherited, this would be done.
@@ -132,7 +133,7 @@ func TestJobOutlivesTheRequestContext(t *testing.T) {
 
 	id := out.(map[string]any)["job_id"].(string)
 	st := pollUntilDone(t, d, id)
-	if st.State != job.StateDone {
+	if st.State != "done" {
 		t.Fatalf("state = %s, error = %+v", st.State, st.Error)
 	}
 	if st.Result != "survived" {
@@ -143,24 +144,24 @@ func TestJobOutlivesTheRequestContext(t *testing.T) {
 func TestCheckJobUnknownID(t *testing.T) {
 	d := newDeps(&fakeRunner{})
 	_, err := call(t, d, "check_job", map[string]any{"job_id": "job_nope"})
-	if !errors.Is(err, toolerr.New(toolerr.CodeJobNotFound, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeJobNotFound, "")) {
 		t.Errorf("want job_not_found, got %v", err)
 	}
 }
 
-func pollUntilDone(t *testing.T, d *Deps, id string) job.Status {
+func pollUntilDone(t *testing.T, d *Deps, id string) Status {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		st, err := d.Jobs.Get(id)
-		if err != nil {
-			t.Fatal(err)
+		s, ok := d.Jobs.Get(id)
+		if !ok {
+			t.Fatalf("no job %s", id)
 		}
-		if st.State == job.StateDone || st.State == job.StateFailed {
-			return st
+		if !s.FinishedAt.IsZero() {
+			return statusOf(s)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatal("job did not finish")
-	return job.Status{}
+	return Status{}
 }

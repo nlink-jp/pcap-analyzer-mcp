@@ -9,13 +9,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/podman"
@@ -52,7 +56,7 @@ func NewManager(cfg config.Config, r Runner, check func(dir string) error) *Mana
 // judge applies the workspace check to a workspace directory.
 func (m *Manager) judge(dir string) error {
 	if m.check == nil {
-		return toolerr.New(toolerr.CodeWorkDirDenied,
+		return mcptool.NewError(toolerr.CodeWorkDirDenied,
 			"this server's workspace check was not set up (workspace.NewManager)")
 	}
 	return m.check(dir)
@@ -96,10 +100,10 @@ func (m *Manager) Create(ctx context.Context, pcapPath, root string) (*Workspace
 	}
 	st, err := os.Stat(resolved)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodePcapUnreadable, "%v", err)
+		return nil, mcptool.Errorf(toolerr.CodePcapUnreadable, "%v", err)
 	}
 	if st.IsDir() {
-		return nil, toolerr.Newf(toolerr.CodePcapUnreadable, "%s is a directory", pcapPath)
+		return nil, mcptool.Errorf(toolerr.CodePcapUnreadable, "%s is a directory", pcapPath)
 	}
 
 	id := DeriveWorkspaceID(resolved)
@@ -114,13 +118,13 @@ func (m *Manager) Create(ctx context.Context, pcapPath, root string) (*Workspace
 
 	for _, d := range []string{ws.OutDir(), ws.ObjectsDir(), filepath.Join(ws.WorkDir(), "tmp")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "create workspace dir: %v", err)
+			return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "create workspace dir: %v", err)
 		}
 	}
 
 	sum, err := sha256File(resolved)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodePcapUnreadable, "hash capture: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodePcapUnreadable, "hash capture: %v", err)
 	}
 
 	info, tsharkVersion, err := m.probe(ctx, resolved, ws.WorkDir())
@@ -159,7 +163,7 @@ func (m *Manager) Create(ctx context.Context, pcapPath, root string) (*Workspace
 		},
 	}
 	if err := ws.Meta.Write(ws.Dir); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "%v", err)
 	}
 	return ws, nil
 }
@@ -193,7 +197,7 @@ func (m *Manager) probe(ctx context.Context, pcapPath, workDir string) (CaptureI
 		return CaptureInfo{}, "", toolerr.ContainerFailed(err)
 	}
 	if res.ExitCode != 0 {
-		return CaptureInfo{}, "", toolerr.Newf(toolerr.CodeTsharkFailed,
+		return CaptureInfo{}, "", mcptool.Errorf(toolerr.CodeTsharkFailed,
 			"capinfos exited %d", res.ExitCode).
 			WithDetails(map[string]any{
 				"exit_code": res.ExitCode,
@@ -203,12 +207,12 @@ func (m *Manager) probe(ctx context.Context, pcapPath, workDir string) (CaptureI
 
 	version, csvOut, ok := strings.Cut(string(res.Stdout), metaProbeDelimiter)
 	if !ok {
-		return CaptureInfo{}, "", toolerr.New(toolerr.CodeTsharkFailed,
+		return CaptureInfo{}, "", mcptool.NewError(toolerr.CodeTsharkFailed,
 			"probe output did not contain the expected delimiter")
 	}
 	info, err := ParseCapinfos([]byte(strings.TrimSpace(csvOut)))
 	if err != nil {
-		return CaptureInfo{}, "", toolerr.Newf(toolerr.CodeTsharkFailed, "%v", err)
+		return CaptureInfo{}, "", mcptool.Errorf(toolerr.CodeTsharkFailed, "%v", err)
 	}
 	return info, strings.TrimSpace(version), nil
 }
@@ -225,11 +229,18 @@ func (m *Manager) Load(id, root string) (*Workspace, error) {
 	meta, err := ReadMeta(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, toolerr.Newf(toolerr.CodeWorkspaceNotFound,
+			return nil, mcptool.Errorf(toolerr.CodeWorkspaceNotFound,
 				"no workspace %q under the given work_dir", id).
 				WithDetails(map[string]any{"workspace_id": id})
 		}
-		return nil, toolerr.Newf(toolerr.CodeWorkspaceNotFound, "%v", err)
+		// meta.json is there but the kernel will not give it: the workspace
+		// failing, not missing (ADR-0012). A file that does not parse, or a
+		// newer schema, is still no workspace this build can open.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "read workspace %q: %v", id, err)
+		}
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceNotFound, "%v", err)
 	}
 	return &Workspace{ID: id, Dir: dir, Root: root, Meta: meta}, nil
 }
@@ -256,7 +267,7 @@ func (m *Manager) List(root string) ([]Summary, error) {
 		if os.IsNotExist(err) {
 			return []Summary{}, nil
 		}
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "read work_dir: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "read work_dir: %v", err)
 	}
 
 	out := make([]Summary, 0, len(entries))
@@ -330,7 +341,7 @@ func (m *Manager) Delete(id, root string) (*DeletePreview, error) {
 		return nil, err
 	}
 	if err := os.RemoveAll(preview.Dir); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "delete workspace: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "delete workspace: %v", err)
 	}
 	return preview, nil
 }

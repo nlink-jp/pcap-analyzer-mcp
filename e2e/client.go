@@ -98,6 +98,17 @@ func (c *Client) ToolNames() []string {
 // failure, since several scenarios assert on one.
 func (c *Client) Call(tool string, args map[string]any) (payload map[string]any, isError bool) {
 	c.t.Helper()
+	text, isError := c.CallText(tool, args)
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		c.t.Fatalf("%s: payload is not a JSON object: %v\n%s", tool, err, text)
+	}
+	return payload, isError
+}
+
+// CallText invokes a tool and returns the text of its single text block —
+// get_usage answers plain text (ADR-0012).
+func (c *Client) CallText(tool string, args map[string]any) (text string, isError bool) {
+	c.t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -112,10 +123,7 @@ func (c *Client) Call(tool string, args map[string]any) (payload map[string]any,
 	if len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil || block.Type != "text" {
 		c.t.Fatalf("%s: expected one text block, got %s", tool, res.Content)
 	}
-	if err := json.Unmarshal([]byte(block.Text), &payload); err != nil {
-		c.t.Fatalf("%s: payload is not a JSON object: %v\n%s", tool, err, block.Text)
-	}
-	return payload, res.IsError
+	return block.Text, res.IsError
 }
 
 // MustCall fails the test if the tool returned an error.
@@ -135,7 +143,7 @@ func (c *Client) PollJob(jobID string, timeout time.Duration) map[string]any {
 	for time.Now().Before(deadline) {
 		st := c.MustCall("check_job", map[string]any{"job_id": jobID})
 		switch st["state"] {
-		case "done", "failed":
+		case "done", "failed", "cancelled":
 			return st
 		}
 		time.Sleep(50 * time.Millisecond)

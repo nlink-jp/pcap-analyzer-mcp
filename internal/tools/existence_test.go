@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,10 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
 )
 
@@ -146,14 +148,13 @@ func depsIn(t *testing.T, server string) *Deps {
 	t.Helper()
 	cfg := config.Default()
 	r := &fakeRunner{}
-	resolver := workdir.NewResolver(server)
+	resolver := workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(server, "")}})
 	return &Deps{
 		Cfg:       cfg,
 		Podman:    r,
 		WorkDir:   resolver,
 		Workspace: workspace.NewManager(cfg, r, resolver.CheckBeneath),
-		Jobs:      job.NewManager(cfg.Jobs.MaxConcurrent),
-		ServerCtx: context.Background(),
+		Jobs:      NewJobs(cfg.Jobs.MaxConcurrent, nil),
 	}
 }
 
@@ -161,7 +162,7 @@ func errAnswer(err error) string {
 	if err == nil {
 		return "accepted"
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		return "untyped: " + err.Error()
 	}

@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/runtime"
 )
 
@@ -23,7 +23,7 @@ type createWorkspaceArgs struct {
 
 func (d *Deps) createWorkspace() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "create_workspace",
 			Description: "Open a capture for analysis. Reads it once to record packet count, " +
 				"time range, snaplen and SHA-256, then every later call is cheap. " +
@@ -40,11 +40,7 @@ func (d *Deps) createWorkspace() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a createWorkspaceArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a createWorkspaceArgs) (any, error) {
 			// Validation stays synchronous (ADR-0006): a work directory the
 			// caller cannot read back must fail now, not inside a job whose
 			// id has already been handed out.
@@ -55,15 +51,15 @@ func (d *Deps) createWorkspace() registration {
 			// Reading a large capture end to end is exactly the case async
 			// exists for, so it is offered here too.
 			return d.dispatch(ctx, a.Async, "create_workspace",
-				func(runCtx context.Context, report func(job.Progress)) (any, error) {
-					report(job.Progress{Phase: "reading", Note: "hashing and reading capture metadata"})
+				func(runCtx context.Context, report func(Progress)) (any, error) {
+					report(Progress{Phase: "reading", Note: "hashing and reading capture metadata"})
 					ws, err := d.Workspace.Create(runCtx, a.PcapPath, workDir)
 					if err != nil {
 						return nil, err
 					}
 					return describePayload(ws, nil), nil
 				})
-		},
+		}),
 	}
 }
 
@@ -76,7 +72,7 @@ type workspaceRefArgs struct {
 
 func (d *Deps) describeWorkspace() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "describe_workspace",
 			Description: "Everything known about a capture: packet count, time range, encapsulation, " +
 				"snaplen, SHA-256, and the tshark that read it. Free — it reads a cached " +
@@ -84,18 +80,14 @@ func (d *Deps) describeWorkspace() registration {
 				"payload extraction.",
 			InputSchema: json.RawMessage(workspaceRefSchema),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a workspaceRefArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a workspaceRefArgs) (any, error) {
 			ws, err := d.loadWorkspace(ctx, a.WorkspaceID, a.WorkDir)
 			if err != nil {
 				return nil, err
 			}
 			outputs, _ := listOutputs(ws.OutDir())
 			return describePayload(ws, outputs), nil
-		},
+		}),
 	}
 }
 
@@ -117,7 +109,7 @@ type listWorkspacesArgs struct {
 
 func (d *Deps) listWorkspaces() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "list_workspaces",
 			Description: "List the captures already opened under a work_dir. Workspaces live " +
 				"on disk, so this finds ones created in earlier sessions too.",
@@ -130,11 +122,7 @@ func (d *Deps) listWorkspaces() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a listWorkspacesArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a listWorkspacesArgs) (any, error) {
 			workDir, err := d.resolveWorkDir(ctx, a.WorkDir)
 			if err != nil {
 				return nil, err
@@ -144,7 +132,7 @@ func (d *Deps) listWorkspaces() registration {
 				return nil, err
 			}
 			return map[string]any{"workspaces": items, "count": len(items)}, nil
-		},
+		}),
 	}
 }
 
@@ -158,7 +146,7 @@ type deleteWorkspaceArgs struct {
 
 func (d *Deps) deleteWorkspace() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "delete_workspace",
 			Description: "Delete a workspace and its analysis output. The capture itself is never " +
 				"touched — it was only ever mounted read-only. Pass dry_run to preview.",
@@ -173,11 +161,7 @@ func (d *Deps) deleteWorkspace() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a deleteWorkspaceArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a deleteWorkspaceArgs) (any, error) {
 			workDir, err := d.resolveWorkDir(ctx, a.WorkDir)
 			if err != nil {
 				return nil, err
@@ -194,7 +178,7 @@ func (d *Deps) deleteWorkspace() registration {
 				return nil, err
 			}
 			return map[string]any{"dry_run": false, "deleted": p}, nil
-		},
+		}),
 	}
 }
 
@@ -202,13 +186,13 @@ func (d *Deps) deleteWorkspace() registration {
 
 func (d *Deps) describeRuntime() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "describe_runtime",
 			Description: "What the analysis container provides: tshark version, pinned base image, " +
 				"available tools, and which protocols extract_objects supports.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		},
-		handler: func(ctx context.Context, _ json.RawMessage) (any, error) {
+		add: noArgs(func(ctx context.Context) (any, error) {
 			m := runtime.Default()
 			out := map[string]any{
 				"manifest":         m,
@@ -224,6 +208,6 @@ func (d *Deps) describeRuntime() registration {
 				out["local_image_id_error"] = "image not found; run `pcap-analyzer-mcp build-runtime`"
 			}
 			return out, nil
-		},
+		}),
 	}
 }

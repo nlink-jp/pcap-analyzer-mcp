@@ -3,8 +3,12 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
 )
 
@@ -67,16 +71,61 @@ const toolsWithoutWorkDir = "get_usage, describe_runtime and check_job"
 
 func (d *Deps) getUsage() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "get_usage",
 			Description: "How this server works: the workspace model, the shape every result takes, " +
 				"and what to do when something fails. Worth reading before the first analysis.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		},
-		handler: func(_ context.Context, _ json.RawMessage) (any, error) {
-			return usageDoc(d.Cfg.Output.MaxBytes, d.Cfg.Output.DefaultRowLimit), nil
-		},
+		add: noArgs(func(_ context.Context) (any, error) {
+			return mcptool.Text(usageText(d.Cfg.Output.MaxBytes, d.Cfg.Output.DefaultRowLimit)), nil
+		}),
 	}
+}
+
+// usageSections is the order get_usage's text gives usageDoc's sections in,
+// with each one's heading. A section usageDoc gains must be added here; the
+// test holds the two to each other.
+var usageSections = []struct{ key, title string }{
+	{"model", "Workspace model"},
+	{"suggested_flow", "Suggested flow"},
+	{"async", "Async jobs"},
+	{"result_contract", "Result contract"},
+	{"extracted_objects", "Extracted objects"},
+	{"errors", "Errors and recovery"},
+	{"limits", "Limits"},
+}
+
+// usageText is get_usage's answer: usageDoc as plain text, a heading per
+// section, a line per entry, and a map's entries in name order. It was the
+// map itself, as JSON, before (ADR-0012).
+func usageText(maxBytes, defaultRowLimit int) string {
+	doc := usageDoc(maxBytes, defaultRowLimit)
+	var b strings.Builder
+	b.WriteString("# pcap-analyzer-mcp\n")
+	for _, sec := range usageSections {
+		fmt.Fprintf(&b, "\n## %s\n\n", sec.title)
+		switch v := doc[sec.key].(type) {
+		case []string:
+			for _, line := range v {
+				if sec.key == "suggested_flow" { // already numbered
+					fmt.Fprintf(&b, "%s\n", line)
+					continue
+				}
+				fmt.Fprintf(&b, "- %s\n", line)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(v))
+			for k := range v {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(&b, "- %s: %v\n", k, v[k])
+			}
+		}
+	}
+	return b.String()
 }
 
 func usageDoc(maxBytes, defaultRowLimit int) map[string]any {
@@ -119,6 +168,8 @@ func usageDoc(maxBytes, defaultRowLimit int) map[string]any {
 			"Arguments are still validated before the job is created, so a mistake fails " +
 				"immediately rather than as a failed job.",
 			"A finished job returns exactly what the synchronous call would have returned.",
+			"check_job's state is queued, running, done, failed (error says why) or cancelled " +
+				"(the server shut down while the job waited or ran; re-run the original tool).",
 		},
 		"result_contract": map[string]any{
 			"shape": "Every result-returning tool answers with the same keys, whether or not " +
@@ -151,7 +202,17 @@ func usageDoc(maxBytes, defaultRowLimit int) map[string]any {
 		"errors": map[string]any{
 			"invalid_display_filter": "tshark's own message is in details.tshark_message, usually " +
 				"with the expression and the column it objected to. Fix and retry.",
-			"invalid_arguments":   "For a bad field name, details.invalid_fields lists exactly which ones.",
+			"invalid_arguments": "An argument is unknown (names match exactly, case included), of the wrong " +
+				"type, empty or out of range; details.argument names it. For a bad field name, " +
+				"details.invalid_fields lists exactly which ones.",
+			"missing_argument":     "A required argument was left out or null; details.argument names it — pass it.",
+			"invalid_workspace_id": "workspace_id must match [a-zA-Z0-9_-]{1,64}.",
+			"workspace_failed": "The workspace directory could not be created, read, written or removed. " +
+				"Check that work_dir is still there, writable and has room, then retry.",
+			"tshark_failed": "tshark exited with an error that is not a filter or field mistake; " +
+				"details carry its message. A damaged capture is the usual cause.",
+			"internal_error": "The server hit a bug, or could not encode a result — report it; " +
+				"the call itself was not at fault. Re-running the tool is safe.",
 			"workspace_not_found": "Check work_dir; list_workspaces shows what is there.",
 			"pcap_unreadable":     "The path does not resolve or cannot be read.",
 			"path_not_allowed": "The capture resolves into a location no tool argument may " +

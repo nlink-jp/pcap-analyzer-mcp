@@ -366,6 +366,10 @@ func (c *Client) runStreaming(ctx context.Context, stdout, stderr io.Writer, nam
 // cancellation (that is what made it necessary).
 const stopTimeout = 30 * time.Second
 
+// StopTimeout is stopTimeout for the server: a call cancelled at shutdown
+// removes its container within it, so the shutdown grace waits that long.
+const StopTimeout = stopTimeout
+
 // stop removes the named container, killing it if it runs. Killing the
 // `podman run` client, which is what cancelling its ctx does, leaves the
 // container behind: measured with podman 6.2.1 on macOS on 2026-11-28, a

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 )
 
@@ -87,7 +89,7 @@ func TestResolveInputRefusesCredentialLocations(t *testing.T) {
 	if err == nil {
 		t.Fatal("a path under ~/.ssh must be refused")
 	}
-	if !errors.Is(err, toolerr.New(toolerr.CodePathNotAllowed, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodePathNotAllowed, "")) {
 		t.Errorf("want path_not_allowed, got %v", err)
 	}
 }
@@ -114,7 +116,7 @@ func TestResolveInputFollowsSymlinksWhenChecking(t *testing.T) {
 
 func TestResolveInputRejectsMissingPath(t *testing.T) {
 	_, err := ResolveInput(filepath.Join(t.TempDir(), "absent.pcap"))
-	if !errors.Is(err, toolerr.New(toolerr.CodePcapUnreadable, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodePcapUnreadable, "")) {
 		t.Errorf("want pcap_unreadable, got %v", err)
 	}
 }

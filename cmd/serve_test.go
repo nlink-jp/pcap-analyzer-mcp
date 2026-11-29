@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,10 +12,11 @@ import (
 
 	"github.com/nlink-jp/mcp"
 	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/tooltest"
 
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/tools"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/transport"
 )
 
 // openOver opens the server at the other end of out/in with nlink-jp/mcp's
@@ -51,24 +51,17 @@ func isolate(t *testing.T) string {
 
 // The layer this test observes is the wiring: newServer, which serve's RunE
 // calls to build the server it runs. That the instructions text is right is
-// internal/tools' business, and that SetInstructions reaches what a client
-// opens is internal/mcpserver's; neither notices a served binary that never
-// calls SetInstructions, which is the defect caught here.
+// internal/tools' business; neither notices a served binary built without
+// it, which is the defect caught here.
 func TestServedServerSendsTheInstructions(t *testing.T) {
 	isolate(t)
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	srv, _ := newServer(context.Background(), config.Default(), nil, "",
-		transport.NewStdioTransport(inR, outW), nil)
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(context.Background()); _ = outW.Close() }()
-	cl := openOver(t, outR, inW)
+	srv, _, err := newServer(config.Default(), nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := tooltest.Open(t, func(testing.TB) *mcptool.Server { return srv })
 	if got := cl.Instructions(); got != tools.Instructions {
 		t.Errorf("the served server's instructions are %q, want tools.Instructions", got)
-	}
-	_ = cl.Close()
-	if err := <-done; err != nil {
-		t.Errorf("Serve: %v", err)
 	}
 }
 
@@ -161,19 +154,4 @@ func TestServeOpensWithTheModuleClient(t *testing.T) {
 		t.Fatal("the server did not end when stdin closed")
 	}
 	_ = outR.Close()
-}
-
-// fakeJobs records the order of the cancellation and the wait.
-type fakeJobs struct{ cancelled, waitedAfterCancel bool }
-
-func (f *fakeJobs) Wait(time.Duration) bool { f.waitedAfterCancel = f.cancelled; return true }
-
-// On its way out serve cancels the jobs and then waits for them, so each
-// cancelled run stops its container before the process exits.
-func TestDrainJobsCancelsThenWaits(t *testing.T) {
-	f := &fakeJobs{}
-	drainJobs(func() { f.cancelled = true }, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if !f.cancelled || !f.waitedAfterCancel {
-		t.Errorf("cancelled %v, waited after the cancellation %v", f.cancelled, f.waitedAfterCancel)
-	}
 }

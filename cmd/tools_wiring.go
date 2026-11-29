@@ -1,13 +1,15 @@
 package cmd
 
 import (
-	"context"
+	"log/slog"
 	"path/filepath"
 
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/tools"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
 )
 
@@ -16,19 +18,18 @@ import (
 // impossible for a tool added later to forget: no tool constructs a Resolver
 // of its own, all twelve read Deps.WorkDir.
 //
-// serverCtx outlives any single request; background analyses run under it
-// (ADR-0006). cfgPath is the --config value as given, needed because the
+// Background analyses run under the job manager's own ctx, which serve.Run
+// stops on the way out (ADR-0006, ADR-0012). cfgPath is the --config value as given, needed because the
 // directory holding the config file in use is one of the directories denied
 // as a work directory.
-func newToolDeps(serverCtx context.Context, cfg config.Config, pc tools.ContainerRunner, cfgPath string) *tools.Deps {
+func newToolDeps(cfg config.Config, pc tools.ContainerRunner, cfgPath string, logger *slog.Logger) *tools.Deps {
 	wd := workDirResolver(cfgPath)
 	return &tools.Deps{
 		Cfg:       cfg,
 		Podman:    pc,
 		Workspace: workspace.NewManager(cfg, pc, wd.CheckBeneath),
-		Jobs:      job.NewManager(cfg.Jobs.MaxConcurrent),
+		Jobs:      tools.NewJobs(cfg.Jobs.MaxConcurrent, logger),
 		WorkDir:   wd,
-		ServerCtx: serverCtx,
 	}
 }
 
@@ -42,8 +43,16 @@ func newToolDeps(serverCtx context.Context, cfg config.Config, pc tools.Containe
 // mount captures from it into a container and write extracted objects beside
 // the file that sets this server's own limits — on a model's say-so.
 func workDirResolver(cfgPath string) workdir.Resolver {
-	return workdir.NewResolver(serverOwnedDirs(cfgPath)...)
+	var protected []pathguard.Place
+	for _, d := range serverOwnedDirs(cfgPath) {
+		protected = append(protected, pathguard.ServerDir(d, ""))
+	}
+	return workdir.New(pgwd.Options{Protected: protected, RequiredHint: workDirRequiredHint})
 }
+
+// workDirRequiredHint is this server's sentence for work_dir_required: why
+// the directory has to be one the caller can read back.
+const workDirRequiredHint = "Results come back as paths, and a path you cannot open is worth nothing."
 
 // serverOwnedDirs lists this server's own config and state directories.
 //

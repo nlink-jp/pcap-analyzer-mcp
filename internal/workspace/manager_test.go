@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/podman"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
@@ -208,10 +210,10 @@ func TestCreateSurfacesProbeFailure(t *testing.T) {
 	r.stdout = ""
 
 	_, err := m.Create(context.Background(), pcap, root)
-	if !errors.Is(err, toolerr.New(toolerr.CodeTsharkFailed, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeTsharkFailed, "")) {
 		t.Fatalf("want tshark_failed, got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if errors.As(err, &te) {
 		if te.Details["exit_code"] != 2 {
 			t.Errorf("the exit code should reach the agent: %v", te.Details)
@@ -241,7 +243,7 @@ func TestLoadRoundTrip(t *testing.T) {
 func TestLoadMissingWorkspace(t *testing.T) {
 	m, _, _, root := newFixture(t)
 	_, err := m.Load("absent-00000000", root)
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkspaceNotFound, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkspaceNotFound, "")) {
 		t.Errorf("want workspace_not_found, got %v", err)
 	}
 }

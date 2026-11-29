@@ -3,13 +3,15 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/payload"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/tshark"
@@ -36,7 +38,7 @@ func requirePayload(ws *workspace.Workspace) error {
 	if ws.Meta.Info.SnaplenInferredMax != nil {
 		details["snaplen_inferred_max"] = *ws.Meta.Info.SnaplenInferredMax
 	}
-	return toolerr.New(toolerr.CodePayloadUnavailableTruncatedCapture,
+	return mcptool.NewError(toolerr.CodePayloadUnavailableTruncatedCapture,
 		"this capture is truncated and contains no payload to extract").
 		WithDetails(details)
 }
@@ -54,7 +56,7 @@ type followArgs struct {
 
 func (d *Deps) followStream() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "follow_stream",
 			Description: "Reassemble one stream's bytes, split by direction. Get the stream index " +
 				"from list_conversations. Returns a window — use offset and length to " +
@@ -74,30 +76,29 @@ func (d *Deps) followStream() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: d.handleFollowStream,
+		add: typed(d.handleFollowStream),
 	}
 }
 
-func (d *Deps) handleFollowStream(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a followArgs
-	if err := decode(raw, &a); err != nil {
-		return nil, err
-	}
+func (d *Deps) handleFollowStream(ctx context.Context, a followArgs) (any, error) {
 	if a.Stream == nil {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "stream is required")
+		return nil, mcptool.NewError(toolerr.CodeMissingArgument, "stream is required").With("argument", "stream")
 	}
 	if *a.Stream < 0 {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "stream must not be negative")
+		return nil, mcptool.NewError(toolerr.CodeInvalidArguments, "stream must not be negative").With("argument", "stream")
 	}
 	if a.Protocol == "" {
 		a.Protocol = "tcp"
 	}
 	if a.Protocol != "tcp" && a.Protocol != "udp" {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
-			"protocol must be tcp or udp, got %q", a.Protocol)
+		return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
+			"protocol must be tcp or udp, got %q", a.Protocol).With("argument", "protocol")
 	}
-	if a.Offset < 0 || a.Length < 0 {
-		return nil, toolerr.New(toolerr.CodeInvalidArguments, "offset and length must not be negative")
+	if a.Offset < 0 {
+		return nil, mcptool.NewError(toolerr.CodeInvalidArguments, "offset and length must not be negative").With("argument", "offset")
+	}
+	if a.Length < 0 {
+		return nil, mcptool.NewError(toolerr.CodeInvalidArguments, "offset and length must not be negative").With("argument", "length")
 	}
 	length := a.Length
 	if length == 0 {
@@ -139,7 +140,7 @@ func (d *Deps) handleFollowStream(ctx context.Context, raw json.RawMessage) (any
 		return nil, tshark.ClassifyError(run.ExitCode, string(run.Stderr))
 	}
 	if follow == nil {
-		return nil, toolerr.New(toolerr.CodeTsharkFailed, "no follow output")
+		return nil, mcptool.NewError(toolerr.CodeTsharkFailed, "no follow output")
 	}
 
 	out := buildFollowResponse(ws.ID, follow, a.Offset, length)
@@ -277,7 +278,7 @@ func (d *Deps) extractObjects() registration {
   "additionalProperties": false
 }`
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "extract_objects",
 			Description: "Recover files carried by the capture (HTTP bodies, mail attachments, " +
 				"SMB transfers). Each is stored under its own SHA-256 with no executable " +
@@ -286,23 +287,19 @@ func (d *Deps) extractObjects() registration {
 				"opening anything.",
 			InputSchema: json.RawMessage(schema),
 		},
-		handler: d.handleExtractObjects,
+		add: typed(d.handleExtractObjects),
 	}
 }
 
-func (d *Deps) handleExtractObjects(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a extractArgs
-	if err := decode(raw, &a); err != nil {
-		return nil, err
-	}
+func (d *Deps) handleExtractObjects(ctx context.Context, a extractArgs) (any, error) {
 	if a.Protocol == "" {
-		return nil, toolerr.New(toolerr.CodeMissingArgument, "protocol is required")
+		return nil, mcptool.NewError(toolerr.CodeInvalidArguments, "protocol is required").With("argument", "protocol")
 	}
 	if !supportedObjectProtocol(a.Protocol) {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
+		return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
 			"protocol must be one of %v, got %q",
 			runtime.Default().ExportObjectProtocols, a.Protocol).
-			WithDetails(map[string]any{"supported": runtime.Default().ExportObjectProtocols})
+			WithDetails(map[string]any{"argument": "protocol", "supported": runtime.Default().ExportObjectProtocols})
 	}
 
 	ws, err := d.loadWorkspace(ctx, a.WorkspaceID, a.WorkDir)
@@ -314,8 +311,8 @@ func (d *Deps) handleExtractObjects(ctx context.Context, raw json.RawMessage) (a
 	}
 
 	return d.dispatch(ctx, a.Async, "extract_objects",
-		func(runCtx context.Context, report func(job.Progress)) (any, error) {
-			report(job.Progress{Phase: "reading", Note: "exporting " + a.Protocol + " objects"})
+		func(runCtx context.Context, report func(Progress)) (any, error) {
+			report(Progress{Phase: "reading", Note: "exporting " + a.Protocol + " objects"})
 			return d.runExtract(runCtx, ws, a.Protocol)
 		})
 }
@@ -325,10 +322,10 @@ func (d *Deps) runExtract(ctx context.Context, ws *workspace.Workspace, protocol
 	// derived from the capture.
 	rawHost, err := payload.SafeSubdir(ws.ObjectsDir(), "_raw")
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
+		return nil, mcptool.Errorf(toolerr.CodeInternalError, "%v", err)
 	}
 	if err := os.MkdirAll(rawHost, 0o700); err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "create staging dir: %v", err)
+		return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "create staging dir: %v", err)
 	}
 	defer os.RemoveAll(rawHost)
 
@@ -347,7 +344,13 @@ func (d *Deps) runExtract(ctx context.Context, ws *workspace.Workspace, protocol
 		MaxTotalBytes:  d.Cfg.Payload.ExtractMaxTotalBytes,
 	})
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeAnalysisFailed, "%v", err)
+		// Reading the staging directory or creating the object store is the
+		// workspace failing (ADR-0012); anything else is the analysis.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "%v", err)
+		}
+		return nil, mcptool.Errorf(toolerr.CodeAnalysisFailed, "%v", err)
 	}
 
 	out := map[string]any{

@@ -387,9 +387,9 @@ func TestStage11_RuntimeDisclosure(t *testing.T) {
 		t.Error("the locally installed image should be reported alongside the manifest")
 	}
 
-	usage := c.MustCall("get_usage", nil)
-	if usage["result_contract"] == nil || usage["errors"] == nil {
-		t.Errorf("get_usage should describe the contract and the error codes: %v", usage)
+	usage, isErr := c.CallText("get_usage", nil)
+	if isErr || !strings.Contains(usage, "## Result contract") || !strings.Contains(usage, "## Errors and recovery") {
+		t.Errorf("get_usage should describe the contract and the error codes: %s", usage)
 	}
 }
 

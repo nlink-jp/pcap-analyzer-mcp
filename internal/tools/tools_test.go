@@ -10,12 +10,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/tooltest"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/podman"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
 )
 
@@ -53,14 +56,30 @@ func newDeps(r ContainerRunner) *Deps {
 	cfg := config.Default()
 	// A server directory that need not exist: the tests only need a
 	// resolver that was built (the zero value refuses every call).
-	resolver := workdir.NewResolver(filepath.Join(os.TempDir(), "pcap-analyzer-mcp-test-server-dir"))
+	resolver := workdir.New(pgwd.Options{
+		Protected:    []pathguard.Place{pathguard.ServerDir(filepath.Join(os.TempDir(), "pcap-analyzer-mcp-test-server-dir"), "")},
+		RequiredHint: "Results come back as paths, and a path you cannot open is worth nothing.",
+	})
 	return &Deps{
 		Cfg:       cfg,
 		Podman:    r,
 		WorkDir:   resolver,
 		Workspace: workspace.NewManager(cfg, nil, resolver.CheckBeneath),
-		Jobs:      job.NewManager(cfg.Jobs.MaxConcurrent),
-		ServerCtx: context.Background(),
+		Jobs:      NewJobs(cfg.Jobs.MaxConcurrent, nil),
+	}
+}
+
+// server builds the MCP server as serve does, every tool wired to d.
+func server(d *Deps) tooltest.NewServer {
+	return func(t testing.TB) *mcptool.Server {
+		ms, err := mcptool.New(mcptool.Info{Name: "pcap-analyzer-mcp", Version: "test", Instructions: Instructions}, mcptool.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Register(ms, d); err != nil {
+			t.Fatal(err)
+		}
+		return ms
 	}
 }
 
@@ -75,13 +94,34 @@ func find(t *testing.T, d *Deps, name string) registration {
 	return registration{}
 }
 
+// call runs a tool through the real server, as a client would: a tool error
+// comes back as the *mcptool.Error the client read, and a result as its JSON
+// decoded (get_usage's plain text as a string).
 func call(t *testing.T, d *Deps, name string, args map[string]any) (any, error) {
 	t.Helper()
-	raw, err := json.Marshal(args)
-	if err != nil {
+	raw := []byte("{}")
+	if args != nil {
+		var err error
+		if raw, err = json.Marshal(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := tooltest.Call(t, tooltest.Open(t, server(d)), name, string(raw))
+	if te, ok := tooltest.ToolError(r); ok {
+		return nil, te
+	}
+	if r.IsError || len(r.Content) == 0 {
+		t.Fatalf("%s: an error with no code, or no content: %+v", name, r)
+	}
+	var b struct{ Text string }
+	if err := json.Unmarshal(r.Content[0], &b); err != nil {
 		t.Fatal(err)
 	}
-	return find(t, d, name).handler(context.Background(), raw)
+	var v any
+	if err := json.Unmarshal([]byte(b.Text), &v); err != nil {
+		return b.Text, nil
+	}
+	return v, nil
 }
 
 // Every tool must advertise a JSON Schema object. A client that validates
@@ -118,13 +158,15 @@ func TestEverySchemaIsAValidObjectSchema(t *testing.T) {
 	}
 }
 
+// Register installs every tool all() lists, and tools/list answers them.
 func TestRegisterInstallsEveryTool(t *testing.T) {
-	srv := mcpserver.New("t", "v", nil, nil)
-	Register(srv, newDeps(&fakeRunner{}))
-	// Registering twice would panic or duplicate; just assert it completed and
-	// the registry is the same size as all().
-	if got := len(newDeps(&fakeRunner{}).all()); got != 12 {
-		t.Errorf("all() = %d", got)
+	d := newDeps(&fakeRunner{})
+	list, err := tooltest.Open(t, server(d)).ListTools(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := len(list.Tools), len(d.all()); got != want || got != 12 {
+		t.Errorf("tools/list has %d tools, all() %d, want 12", got, want)
 	}
 }
 
@@ -141,7 +183,7 @@ func TestUnknownArgumentIsRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error for an unknown argument")
 	}
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Errorf("want invalid_arguments, got %v", err)
 	}
 }
@@ -157,7 +199,7 @@ func TestMissingWorkDir(t *testing.T) {
 			args = map[string]any{"work_dir": ""}
 		}
 		_, err := call(t, d, name, args)
-		if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
+		if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkDirRequired, "")) {
 			t.Errorf("%s: want work_dir_required, got %v", name, err)
 		}
 	}
@@ -170,7 +212,7 @@ func TestListWorkspacesOnEmptyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := out.(map[string]any)
-	if m["count"] != 0 {
+	if m["count"] != float64(0) {
 		t.Errorf("count = %v", m["count"])
 	}
 }
@@ -213,7 +255,7 @@ func TestTransportValidation(t *testing.T) {
 	_, err := call(t, d, "list_conversations", map[string]any{
 		"workspace_id": "x-00000000", "work_dir": t.TempDir(), "transport": "sctp",
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Errorf("want invalid_arguments for an unsupported transport, got %v", err)
 	}
 }
@@ -223,7 +265,7 @@ func TestFormatValidation(t *testing.T) {
 	_, err := call(t, d, "query_packets", map[string]any{
 		"workspace_id": "x-00000000", "work_dir": t.TempDir(), "format": "parquet",
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Errorf("parquet is not offered (ADR-0003) and must be refused: %v", err)
 	}
 }
@@ -235,7 +277,7 @@ func TestUnknownWorkspace(t *testing.T) {
 	_, err := call(t, d, "describe_workspace", map[string]any{
 		"workspace_id": "absent-00000000", "work_dir": t.TempDir(),
 	})
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkspaceNotFound, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkspaceNotFound, "")) {
 		t.Errorf("want workspace_not_found, got %v", err)
 	}
 }

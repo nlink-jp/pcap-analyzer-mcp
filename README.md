@@ -151,7 +151,15 @@ A client that cancels a synchronous call stops it: its container is removed.
 A call that hits its time limit, or a query that stops at its row limit,
 removes its container the same way, and a cancelled `create_workspace` writes
 no `meta.json`. When the server exits — a signal, or the end of input — it
-cancels the background jobs and waits for their containers to go.
+cancels the background jobs and waits for their containers to go; such a job
+reads `cancelled` in `check_job`. A synchronous call still running when a
+signal arrives gets 35 s, the bound on removing a container, to finish.
+
+Argument checks, errors, background jobs and serving come from the
+organization's module [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool):
+an argument error names the argument in `details.argument`, an unknown name or
+one in another case is refused, and `get_usage` answers plain text
+([ADR-0012](docs/en/adr/0012-tool-conventions-through-mcptool.md)).
 
 The server speaks both eras of the MCP protocol: the 2026-07-28 revision
 (clients that probe with `server/discover`) and the earlier `initialize`

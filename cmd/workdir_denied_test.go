@@ -1,15 +1,16 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/config"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workdir"
 )
 
 // The layer these tests observe is the wiring: the Resolver the server hands
@@ -29,7 +30,7 @@ func wantDenied(t *testing.T, r workdir.Resolver, dir string) {
 		t.Fatalf("Validate(%q) accepted the server's own directory; want %s",
 			dir, toolerr.CodeWorkDirDenied)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) {
 		t.Fatalf("Validate(%q) = %v, which is not a structured tool error", dir, err)
 	}
@@ -54,7 +55,7 @@ func serverWorkDir(t *testing.T, cfgPath string) (workdir.Resolver, string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	deps := newToolDeps(context.Background(), config.Default(), nil, cfgPath)
+	deps := newToolDeps(config.Default(), nil, cfgPath, nil)
 	return deps.WorkDir, dir
 }
 
@@ -114,9 +115,9 @@ func TestWorkDirAcceptsOrdinaryDir(t *testing.T) {
 func TestTheWiredWorkspacesRefuseACredentialDirectoryBeneathAWorkDir(t *testing.T) {
 	serverWorkDir(t, "") // HOME is a directory this test owns, with ~/.config in it
 	cfg := filepath.Join(os.Getenv("HOME"), ".config")
-	ws := newToolDeps(context.Background(), config.Default(), nil, "").Workspace
+	ws := newToolDeps(config.Default(), nil, "", nil).Workspace
 	_, err := ws.Load("gh", cfg)
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("Load(gh, ~/.config) = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}

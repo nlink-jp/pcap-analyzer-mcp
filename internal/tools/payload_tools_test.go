@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/tshark"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/workspace"
@@ -30,10 +32,10 @@ func truncatedWorkspace() *workspace.Workspace {
 // retrying forever.
 func TestPayloadToolsRefuseATruncatedCaptureUpFront(t *testing.T) {
 	err := requirePayload(truncatedWorkspace())
-	if !errors.Is(err, toolerr.New(toolerr.CodePayloadUnavailableTruncatedCapture, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodePayloadUnavailableTruncatedCapture, "")) {
 		t.Fatalf("want payload_unavailable_truncated_capture, got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	errors.As(err, &te)
 	if te.Details["snaplen_inferred_max"] != int64(40) {
 		t.Errorf("the evidence for the verdict should travel with it: %v", te.Details)
@@ -55,7 +57,7 @@ func TestFollowStreamArgumentValidation(t *testing.T) {
 	d := newDeps(&fakeRunner{})
 	base := map[string]any{"workspace_id": "x-00000000", "work_dir": t.TempDir()}
 
-	if _, err := call(t, d, "follow_stream", base); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := call(t, d, "follow_stream", base); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Errorf("stream is required: %v", err)
 	}
 	for name, args := range map[string]map[string]any{
@@ -81,16 +83,16 @@ func TestExtractObjectsProtocolValidation(t *testing.T) {
 	d := newDeps(&fakeRunner{})
 	base := map[string]any{"workspace_id": "x-00000000", "work_dir": t.TempDir()}
 
-	if _, err := call(t, d, "extract_objects", base); !errors.Is(err, toolerr.New(toolerr.CodeMissingArgument, "")) {
+	if _, err := call(t, d, "extract_objects", base); !errors.Is(err, mcptool.NewError(toolerr.CodeMissingArgument, "")) {
 		t.Errorf("protocol is required: %v", err)
 	}
 
 	bad := map[string]any{"workspace_id": "x-00000000", "work_dir": t.TempDir(), "protocol": "gopher"}
 	_, err := call(t, d, "extract_objects", bad)
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeInvalidArguments, "")) {
 		t.Fatalf("want invalid_arguments, got %v", err)
 	}
-	var te *toolerr.Error
+	var te *mcptool.Error
 	errors.As(err, &te)
 	if _, ok := te.Details["supported"]; !ok {
 		t.Error("the error should list what is supported so the agent can retry correctly")

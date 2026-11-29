@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/job"
-	"github.com/nlink-jp/pcap-analyzer-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/output"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/tshark"
@@ -30,7 +30,7 @@ type hierarchyArgs struct {
 
 func (d *Deps) protocolHierarchy() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "protocol_hierarchy",
 			Description: "What protocols are present in the capture, as a tree with frame and byte " +
 				"counts. The usual second call after describe_workspace: it answers " +
@@ -47,18 +47,14 @@ func (d *Deps) protocolHierarchy() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a hierarchyArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a hierarchyArgs) (any, error) {
 			ws, err := d.loadWorkspace(ctx, a.WorkspaceID, a.WorkDir)
 			if err != nil {
 				return nil, err
 			}
 			return d.dispatch(ctx, a.Async, "protocol_hierarchy",
-				func(runCtx context.Context, report func(job.Progress)) (any, error) {
-					report(job.Progress{Phase: "reading"})
+				func(runCtx context.Context, report func(Progress)) (any, error) {
+					report(Progress{Phase: "reading"})
 					res, err := d.Podman.RunOnce(runCtx, d.runOpts(ws, tshark.HierarchyArgs(a.Filter)))
 					if err != nil {
 						return nil, toolerr.ContainerFailed(err)
@@ -68,7 +64,7 @@ func (d *Deps) protocolHierarchy() registration {
 					}
 					tree, err := tshark.ParseProtocolHierarchy(string(res.Stdout))
 					if err != nil {
-						return nil, toolerr.Newf(toolerr.CodeTsharkFailed, "%v", err)
+						return nil, mcptool.Errorf(toolerr.CodeTsharkFailed, "%v", err)
 					}
 					return map[string]any{
 						"workspace_id": ws.ID,
@@ -76,7 +72,7 @@ func (d *Deps) protocolHierarchy() registration {
 						"hierarchy":    tree,
 					}, nil
 				})
-		},
+		}),
 	}
 }
 
@@ -94,7 +90,7 @@ type conversationArgs struct {
 
 func (d *Deps) listConversations() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "list_conversations",
 			Description: "Who talked to whom, with frame and byte counts per direction and — " +
 				"crucially — the stream index follow_stream needs. Sorted by bytes by " +
@@ -114,17 +110,13 @@ func (d *Deps) listConversations() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			var a conversationArgs
-			if err := decode(raw, &a); err != nil {
-				return nil, err
-			}
+		add: typed(func(ctx context.Context, a conversationArgs) (any, error) {
 			if a.Transport == "" {
 				a.Transport = "tcp"
 			}
 			if a.Transport != "tcp" && a.Transport != "udp" {
-				return nil, toolerr.Newf(toolerr.CodeInvalidArguments,
-					"transport must be tcp or udp, got %q", a.Transport)
+				return nil, mcptool.Errorf(toolerr.CodeInvalidArguments,
+					"transport must be tcp or udp, got %q", a.Transport).With("argument", "transport")
 			}
 			ws, err := d.loadWorkspace(ctx, a.WorkspaceID, a.WorkDir)
 			if err != nil {
@@ -132,7 +124,7 @@ func (d *Deps) listConversations() registration {
 			}
 
 			return d.dispatch(ctx, a.Async, "list_conversations",
-				func(runCtx context.Context, report func(job.Progress)) (any, error) {
+				func(runCtx context.Context, report func(Progress)) (any, error) {
 					agg := tshark.NewConversationAggregator(a.Transport, d.Cfg.Output.MaxConversations)
 					cmd := tshark.ConversationArgs(a.Transport, a.Filter)
 					rows := 0
@@ -141,7 +133,7 @@ func (d *Deps) listConversations() registration {
 							agg.Add(row)
 							rows++
 							if rows%10000 == 0 {
-								report(job.Progress{Phase: "reading", Rows: rows})
+								report(Progress{Phase: "reading", Rows: rows})
 							}
 							return true
 						})
@@ -193,7 +185,7 @@ func (d *Deps) listConversations() registration {
 					}
 					return out, nil
 				})
-		},
+		}),
 	}
 }
 
@@ -217,7 +209,7 @@ var defaultQueryFields = []string{
 
 func (d *Deps) queryPackets() registration {
 	return registration{
-		desc: mcpserver.Tool{
+		desc: mcptool.Tool{
 			Name: "query_packets",
 			Description: "The workhorse: select packets with a Wireshark display filter and extract " +
 				"named fields. Rows come back in the response, bounded by limit and by a byte " +
@@ -238,15 +230,11 @@ func (d *Deps) queryPackets() registration {
   "additionalProperties": false
 }`),
 		},
-		handler: d.handleQueryPackets,
+		add: typed(d.handleQueryPackets),
 	}
 }
 
-func (d *Deps) handleQueryPackets(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a queryArgs
-	if err := decode(raw, &a); err != nil {
-		return nil, err
-	}
+func (d *Deps) handleQueryPackets(ctx context.Context, a queryArgs) (any, error) {
 	fields := a.Fields
 	if len(fields) == 0 {
 		fields = defaultQueryFields
@@ -254,8 +242,8 @@ func (d *Deps) handleQueryPackets(ctx context.Context, raw json.RawMessage) (any
 	limit := d.Cfg.Output.DefaultRowLimit
 	if a.Limit != nil {
 		if *a.Limit < 0 {
-			return nil, toolerr.New(toolerr.CodeInvalidArguments,
-				"limit must not be negative; use 0 for an unlimited export")
+			return nil, mcptool.NewError(toolerr.CodeInvalidArguments,
+				"limit must not be negative; use 0 for an unlimited export").With("argument", "limit")
 		}
 		limit = *a.Limit
 	}
@@ -268,14 +256,14 @@ func (d *Deps) handleQueryPackets(ctx context.Context, raw json.RawMessage) (any
 	// Everything above is validation and runs synchronously even for an async
 	// call, so a mistake is reported now rather than as a failed job later.
 	return d.dispatch(ctx, a.Async, "query_packets",
-		func(runCtx context.Context, report func(job.Progress)) (any, error) {
+		func(runCtx context.Context, report func(Progress)) (any, error) {
 			return d.runQuery(runCtx, report, ws, a, fields, limit)
 		})
 }
 
 func (d *Deps) runQuery(
 	ctx context.Context,
-	report func(job.Progress),
+	report func(Progress),
 	ws *workspace.Workspace,
 	a queryArgs,
 	fields []string,
@@ -298,13 +286,13 @@ func (d *Deps) runQuery(
 			}
 			rows++
 			if rows%10000 == 0 {
-				report(job.Progress{Phase: "reading", Rows: rows})
+				report(Progress{Phase: "reading", Rows: rows})
 			}
 			return ok
 		})
 	})
 	if addErr != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", addErr)
+		return nil, mcptool.Errorf(toolerr.CodeInternalError, "%v", addErr)
 	}
 	if err != nil {
 		return nil, toolerr.ContainerFailed(err)
@@ -317,14 +305,14 @@ func (d *Deps) runQuery(
 
 	res, err := w.Finish(ws.ID, a.Filter)
 	if err != nil {
-		return nil, toolerr.Newf(toolerr.CodeInvalidArguments, "%v", err)
+		return nil, mcptool.Errorf(toolerr.CodeInternalError, "%v", err)
 	}
 
 	// Only pay for the counting pass when the answer was cut short — knowing
 	// the true total is exactly what the agent needs then, and nothing it
 	// needs otherwise.
 	if res.Truncated {
-		report(job.Progress{Phase: "counting", Rows: rows,
+		report(Progress{Phase: "counting", Rows: rows,
 			Note: "result was truncated; counting total filter matches"})
 		if n, err := d.countMatches(ctx, ws, a.Filter); err == nil {
 			output.SetMatched(&res, n)

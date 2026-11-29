@@ -3,6 +3,8 @@ package tshark
 import (
 	"strings"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/pcap-analyzer-mcp/internal/toolerr"
 )
 
@@ -21,9 +23,10 @@ func ClassifyError(exitCode int, stderr string) error {
 	msg := strings.TrimSpace(stderr)
 
 	if fields := invalidFields(msg); len(fields) > 0 {
-		return toolerr.Newf(toolerr.CodeInvalidArguments,
+		return mcptool.Errorf(toolerr.CodeInvalidArguments,
 			"tshark does not know these fields: %s", strings.Join(fields, ", ")).
 			WithDetails(map[string]any{
+				"argument":       "fields",
 				"invalid_fields": fields,
 				"tshark_message": msg,
 				"hint": "Field names come from Wireshark's dissectors, e.g. " +
@@ -37,11 +40,11 @@ func ClassifyError(exitCode int, stderr string) error {
 			details["expression"] = expr
 			details["column"] = col
 		}
-		return toolerr.Newf(toolerr.CodeInvalidDisplayFilter,
+		return mcptool.Errorf(toolerr.CodeInvalidDisplayFilter,
 			"tshark rejected the display filter").WithDetails(details)
 	}
 
-	return toolerr.Newf(toolerr.CodeTsharkFailed, "tshark exited %d", exitCode).
+	return mcptool.Errorf(toolerr.CodeTsharkFailed, "tshark exited %d", exitCode).
 		WithDetails(map[string]any{
 			"exit_code":      exitCode,
 			"tshark_message": truncate(msg, 2000),
