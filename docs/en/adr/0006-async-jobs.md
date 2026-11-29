@@ -7,6 +7,8 @@
 
 ---
 
+> Note (2026-11-29): `internal/job` was replaced by nlink-jp/mcptool's `mcptool/job` in ADR-0012 (the runners, the queue and the limit of 64 are as they were). A job the server stops reads `cancelled`.
+
 ## Context
 
 ADR-0005 solved the **size** problem. An orthogonal **time** axis remains.

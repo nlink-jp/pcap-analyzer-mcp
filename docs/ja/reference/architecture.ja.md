@@ -30,10 +30,9 @@
 │  pcap-analyzer-mcp (Go, ホストプロセス)              │
 │                                                      │
 │  nlink-jp/mcp         プロトコル（行・両方の時代）   │
-│  internal/transport   stdin / stdout の入れ物        │
-│  internal/mcpserver   ツールの登録（薄い層）         │
-│  internal/toolerr     構造化エラー                    │
-│  internal/job         非同期ジョブ (ADR-0006)         │
+│  nlink-jp/mcptool     ツール・誤り・起動 (ADR-0012)  │
+│  internal/toolerr     エラーのコード                  │
+│  mcptool/job          非同期ジョブ (ADR-0006/0012)    │
 │  internal/workspace   ws 生成・meta.json・podman 起動 │
 │  internal/tshark      引数組立・出力パース            │
 │  internal/output      出力契約 (ADR-0005)             │
@@ -117,7 +116,7 @@
 
 ### 4.1 in-memory（サーバープロセス内）
 
-- **非同期ジョブのみ**（`internal/job`）。インメモリ・非永続。サーバー再起動で失われる。`[jobs] max_concurrent` で同時実行数を制限（既定 2）。スロット待ちの間は `queued` 状態で可視化される
+- **非同期ジョブのみ**（ADR-0012 から `mcptool/job`）。インメモリ・非永続。サーバー再起動で失われる。`[jobs] max_concurrent` で同時実行数を制限（既定 2）。スロット待ちの間は `queued` 状態で可視化される
 - ワークスペースの一覧・状態は in-memory に持たない
 
 ### 4.2 ディスク（永続）
@@ -141,7 +140,7 @@
 
 ツールエラーは JSON-RPC のエラーではなく、`isError: true` + 構造化 JSON（`{code, message, details}`）を content に載せて返す（data-toolbox-mcp `internal/toolerr` を移植）。
 
-sentinel code 案: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `object_too_large`
+sentinel code 案: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `workspace_failed` / `internal_error`（`object_too_large` は返す場面が無く、ADR-0012 で消した）
 
 ### 5.2 自己修復ヒント
 

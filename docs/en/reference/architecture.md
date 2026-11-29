@@ -30,10 +30,9 @@ Following `feedback_single_binary_subcommand`, one binary hosts four subcommands
 │  pcap-analyzer-mcp (Go, host process)                    │
 │                                                          │
 │  nlink-jp/mcp         protocol: framing, both eras       │
-│  internal/transport   holds stdin / stdout               │
-│  internal/mcpserver   tool registration (thin layer)     │
-│  internal/toolerr     structured errors                  │
-│  internal/job         async jobs (ADR-0006)              │
+│  nlink-jp/mcptool     tools, errors, serve (ADR-0012)    │
+│  internal/toolerr     error codes                        │
+│  mcptool/job          async jobs (ADR-0006, ADR-0012)    │
 │  internal/workspace   ws creation, meta.json, podman     │
 │  internal/tshark      argument assembly, output parsing  │
 │  internal/output      output contract (ADR-0005)         │
@@ -117,7 +116,7 @@ Delete the directory. With `dry_run`, return only the target paths and disk usag
 
 ### 4.1 In-memory (inside the server process)
 
-- **Async jobs only** (`internal/job`), in-memory and non-persistent, lost on restart. `[jobs] max_concurrent` caps simultaneous runs (default 2); a job waiting for a slot is visibly `queued`
+- **Async jobs only** (`mcptool/job` since ADR-0012), in-memory and non-persistent, lost on restart. `[jobs] max_concurrent` caps simultaneous runs (default 2); a job waiting for a slot is visibly `queued`
 - No in-memory list or state of workspaces
 
 ### 4.2 On disk (persistent)
@@ -141,7 +140,7 @@ Delete the directory. With `dry_run`, return only the target paths and disk usag
 
 Tool errors are returned as `isError: true` plus structured JSON (`{code, message, details}`) in the content, not as JSON-RPC errors (ported from data-toolbox-mcp `internal/toolerr`).
 
-Proposed sentinel codes: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `object_too_large`
+Proposed sentinel codes: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `workspace_failed` / `internal_error` (`object_too_large` had nothing that returned it and went in ADR-0012)
 
 ### 5.2 Self-repair hints
 

@@ -107,6 +107,9 @@ off. And `podman rm -f` sent the instant the client dies can, in principle, prec
 still has in flight; the measurements at 20 to 800 ms and the integration test found none left. Nothing sweeps
 `pcap-analyzer-*` containers after the fact.
 
+> Note (2026-11-29): ADR-0012 closed the first gap by setting the shutdown grace to `podman rm -f`'s bound + 5 s (35 s).
+> `internal/mcpserver`, `internal/transport` and `internal/job` were also replaced by nlink-jp/mcptool in ADR-0012.
+
 ## Alternatives considered
 
 | Alternative | Why not |

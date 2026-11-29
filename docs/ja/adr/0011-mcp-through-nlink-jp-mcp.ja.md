@@ -104,6 +104,9 @@ ADR-030 §7）は asn-lookup の ADR-0001 にある。Claude Code 2.1.311・gem-
 ありうる。20〜800 ミリ秒での実測と統合試験では、残ったものは無かった。後から `pcap-analyzer-*` のコンテナを掃除する
 ものは無い。
 
+> 追記（2026-11-29）: 1 つ目の隙間は ADR-0012 で閉じた。シャットダウンの猶予を `podman rm -f` の上限＋5 秒（35 秒）にした。
+> `internal/mcpserver`・`internal/transport`・`internal/job` も ADR-0012 で nlink-jp/mcptool に替わった。
+
 ## Alternatives considered
 
 | 案 | 採らない理由 |
