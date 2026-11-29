@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-09-22
 
+> Note (2026-11-29): `internal/mcp/workdir` named here was replaced by nlink-jp/mcptool in ADR-0012 (organization ADR-031): the `work_dir` adapter (reading `_meta`, carrying pathguard's errors) is `mcptool/workdir`. This record's decision itself stands.
+
 ## Context
 
 Since ADR-0008, `work_dir` validation and the read blacklist (`workdir.Sensitive`) lived in

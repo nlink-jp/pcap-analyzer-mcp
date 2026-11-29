@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-09-22
 
+> 追記（2026-11-29）: ここに出てくる `internal/mcp/workdir` は、ADR-0012（nlink-jp/mcptool への移行、組織 ADR-031）で mcptool に替わった。`work_dir` の取り次ぎ（`_meta` の読み取りと pathguard の誤りの写し）は `mcptool/workdir` が受け持つ。この ADR の決定そのものは変わらない。
+
 ## Context
 
 ADR-0008 以来、`work_dir` の検証と、読み取りのブラックリスト（`workdir.Sensitive`）は
