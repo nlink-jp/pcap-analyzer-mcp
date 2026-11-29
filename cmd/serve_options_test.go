@@ -99,6 +99,33 @@ func TestServeOptionsStopAndDrainTheJobs(t *testing.T) {
 	if o.Stdin != serveStdin || o.Stdout != serveStdout {
 		t.Error("serveOptions does not hand serve.Run the process's streams")
 	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if serveOptions(deps, logger).Logger != logger {
+		t.Error("serveOptions does not hand serve.Run the logger: the drain warning would miss the log file")
+	}
+}
+
+type stopCounter struct{ stopped chan struct{} }
+
+func (s *stopCounter) Stop() { close(s.stopped) }
+
+// A signal stops the jobs at once, not after the shutdown grace a call in
+// flight may take; while the ctx lives, they are not stopped.
+func TestASignalStopsTheJobsAtOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &stopCounter{stopped: make(chan struct{})}
+	stopJobsOnSignal(ctx, s)
+	select {
+	case <-s.stopped:
+		t.Fatal("the jobs stopped before the signal")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-s.stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the signal did not stop the jobs")
+	}
 }
 
 type brokenStdin struct{}

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -45,6 +46,7 @@ Transport is stdio only; HTTP/SSE is out of scope (architecture.md §8).`,
 			return err
 		}
 		logger.Info("serving", "version", Version, "image", cfg.Container.Image)
+		stopJobsOnSignal(cmd.Context(), deps.Jobs)
 		// serve.Run returns nil for EOF and for SIGINT/SIGTERM. On its way out
 		// it waits up to the shutdown grace for the calls in flight — each
 		// removes its container then — and stops the background jobs, waiting
@@ -53,6 +55,20 @@ Transport is stdio only; HTTP/SSE is out of scope (architecture.md §8).`,
 		// EOF stops them as a signal does (ADR-0012).
 		return serve.Run(cmd.Context(), srv, serveOptions(deps, logger))
 	},
+}
+
+// stopJobsOnSignal stops the jobs as soon as ctx — the signal-aware command
+// ctx — ends, as the jobs' own ctx did before ADR-0012. serve.Run stops them
+// only once Serve has returned, which a call in flight may hold off for the
+// whole shutdown grace; in that time a runner set free would take a queued
+// job and start a container only to remove it in the drain. serve.Run's own
+// Stop afterwards is a no-op. On EOF ctx does not end, and serve.Run stops
+// them.
+func stopJobsOnSignal(ctx context.Context, jobs interface{ Stop() }) {
+	go func() {
+		<-ctx.Done()
+		jobs.Stop()
+	}()
 }
 
 // serveStdin and serveStdout are the process's streams; tests stand in for
