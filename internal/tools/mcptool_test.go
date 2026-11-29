@@ -7,6 +7,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -365,7 +367,8 @@ func TestAnUnreadableWorkspaceIsWorkspaceFailed(t *testing.T) {
 // mcptool/job's own wording, so this runs the manager rather than building
 // the error by hand.
 func TestAJobPanicIsAnsweredAsInternalError(t *testing.T) {
-	jobs := NewJobs(1, nil)
+	jobs := NewJobs(1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer func() { jobs.Stop(); jobs.Wait(5 * time.Second) }()
 	id, err := submit(jobs, "query_packets", func(context.Context, func(Progress)) (any, error) {
 		var m map[string]int
 		m["x"] = 1
@@ -413,6 +416,21 @@ func TestAtMostMaxConcurrentJobsRun(t *testing.T) {
 			}
 		}
 		if running == 2 && queued == 1 {
+			// Not a moment on the way to three running: still so a little later.
+			time.Sleep(50 * time.Millisecond)
+			r, q := 0, 0
+			for _, id := range ids {
+				s, _ := jobs.Get(id)
+				switch s.State {
+				case job.Running:
+					r++
+				case job.Queued:
+					q++
+				}
+			}
+			if r != 2 || q != 1 {
+				t.Fatalf("%d running, %d queued after settling; want 2 and 1", r, q)
+			}
 			return
 		}
 		if running > 2 || time.Now().After(deadline) {

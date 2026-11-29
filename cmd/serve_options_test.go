@@ -146,3 +146,37 @@ func TestTheServerLogsThroughTheRepositorysLogger(t *testing.T) {
 		t.Errorf("log = %q, want the protocol layer's warning", log.String())
 	}
 }
+
+// serve's RunE calls stopJobsOnSignal with the signal-aware command ctx and
+// the jobs it serves: the helper's own test passes with the call deleted,
+// which is the wiring this pins.
+func TestServeStopsTheJobsOnTheSignal(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "serve.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		if !ok || id.Name != "stopJobsOnSignal" || len(call.Args) != 2 {
+			return true
+		}
+		ctx, ok1 := call.Args[0].(*ast.CallExpr)
+		jobs, ok2 := call.Args[1].(*ast.SelectorExpr)
+		if ok1 && ok2 && jobs.Sel.Name == "Jobs" {
+			if sel, ok := ctx.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Context" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "cmd" {
+					calls++
+				}
+			}
+		}
+		return true
+	})
+	if calls != 1 {
+		t.Errorf("serve.go calls stopJobsOnSignal(cmd.Context(), deps.Jobs) %d times; want once", calls)
+	}
+}
