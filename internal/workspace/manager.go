@@ -238,15 +238,23 @@ func (m *Manager) Load(id, root string) (*Workspace, error) {
 		}
 		// meta.json is there but the kernel will not give it — permission,
 		// an I/O error: the workspace failing, not missing (ADR-0012). A
-		// meta.json that is a directory (EISDIR) or does not parse, or a
-		// newer schema, is still no workspace this build can open.
+		// meta.json that is a directory, or does not parse, or a newer
+		// schema, is still no workspace this build can open. "A directory"
+		// is asked of Stat: Linux says EISDIR, but Windows opens it and fails
+		// the read with another error, and macOS with yet another.
 		var pe *fs.PathError
-		if errors.As(err, &pe) && !errors.Is(err, syscall.EISDIR) {
+		if errors.As(err, &pe) && !metaIsDir(dir) {
 			return nil, mcptool.Errorf(toolerr.CodeWorkspaceFailed, "read workspace %q: %v", id, err)
 		}
 		return nil, mcptool.Errorf(toolerr.CodeWorkspaceNotFound, "%v", err)
 	}
 	return &Workspace{ID: id, Dir: dir, Root: root, Meta: meta}, nil
+}
+
+// metaIsDir reports whether dir's meta.json is a directory.
+func metaIsDir(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, MetaFile))
+	return err == nil && fi.IsDir()
 }
 
 // Summary is one entry in a workspace listing.
