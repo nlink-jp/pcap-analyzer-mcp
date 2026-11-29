@@ -152,7 +152,7 @@ A call that hits its time limit, or a query that stops at its row limit,
 removes its container the same way, and a cancelled `create_workspace` writes
 no `meta.json`. When the server exits — a signal, or the end of input — it
 cancels the background jobs and waits for their containers to go; such a job
-reads `cancelled` in `check_job`. A synchronous call still running when a
+is recorded as `cancelled`. A synchronous call still running when a
 signal arrives gets 35 s, the bound on removing a container, to finish.
 
 Argument checks, errors, background jobs and serving come from the

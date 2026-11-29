@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `work_dir_required`).
   - `get_usage` answers plain text, a heading per section (it was the
     manual as a JSON object).
-  - A job the server stopped reads `cancelled` (it was `failed`), with the
-    same message and code.
+  - A job the server stopped is recorded as `cancelled` (it was `failed`),
+    with the same message and code. A signal stops the jobs at once, so a
+    queued job starts no container during the shutdown grace.
   - A synchronous call running when a signal arrives has 35 s to remove its
     container (the shutdown grace was 5 s; the bound on `podman rm -f` is
     30 s). ADR-0011's accepted gap is closed.

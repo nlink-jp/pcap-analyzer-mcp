@@ -138,7 +138,7 @@ Delete the directory. With `dry_run`, return only the target paths and disk usag
 
 ### 5.1 MCP protocol principles
 
-Tool errors are returned as `isError: true` plus structured JSON (`{code, message, details}`) in the content, not as JSON-RPC errors (ported from data-toolbox-mcp `internal/toolerr`).
+Tool errors are returned as `isError: true` plus structured JSON (`{code, message, details}`) in the content, not as JSON-RPC errors (nlink-jp/mcptool's error since ADR-0012; it was ported from data-toolbox-mcp `internal/toolerr`).
 
 Proposed sentinel codes: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `workspace_failed` / `internal_error` (`object_too_large` had nothing that returned it and went in ADR-0012)
 

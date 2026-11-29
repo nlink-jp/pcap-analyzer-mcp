@@ -138,7 +138,7 @@
 
 ### 5.1 MCP プロトコル原則
 
-ツールエラーは JSON-RPC のエラーではなく、`isError: true` + 構造化 JSON（`{code, message, details}`）を content に載せて返す（data-toolbox-mcp `internal/toolerr` を移植）。
+ツールエラーは JSON-RPC のエラーではなく、`isError: true` + 構造化 JSON（`{code, message, details}`）を content に載せて返す（ADR-0012 から nlink-jp/mcptool の誤り。もとは data-toolbox-mcp `internal/toolerr` を移植した）。
 
 sentinel code 案: `invalid_arguments` / `missing_argument` / `invalid_workspace_id` / `workspace_not_found` / `path_not_allowed` / `pcap_unreadable` / `invalid_display_filter` / `container_failed` / `tshark_failed` / `job_not_found` / `analysis_failed` / `payload_unavailable_truncated_capture` / `workspace_failed` / `internal_error`（`object_too_large` は返す場面が無く、ADR-0012 で消した）
 
