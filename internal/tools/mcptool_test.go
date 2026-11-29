@@ -332,7 +332,7 @@ func TestAnUnreadableWorkspaceIsWorkspaceFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"locked", "empty"} {
+	for _, id := range []string{"locked", "empty", "metadir"} {
 		if err := os.Mkdir(filepath.Join(root, id), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -341,11 +341,119 @@ func TestAnUnreadableWorkspaceIsWorkspaceFailed(t *testing.T) {
 	if err := os.WriteFile(meta, []byte("{}"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"locked": "workspace_failed", "empty": "workspace_not_found"} {
+	// The caller named a plain file, or a directory whose meta.json is a
+	// directory: the wrong id, which no retry mends.
+	if err := os.WriteFile(filepath.Join(root, "notes"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "metadir", "meta.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"locked": "workspace_failed", "empty": "workspace_not_found",
+		"notes": "workspace_not_found", "metadir": "workspace_not_found",
+	} {
 		_, err := call(t, d, "describe_workspace", map[string]any{"workspace_id": id, "work_dir": root})
 		var te *mcptool.Error
 		if !errors.As(err, &te) || te.Code != want {
 			t.Errorf("%s: %v, want %s", id, err, want)
 		}
 	}
+}
+
+// A real panic in a job's work is answered internal_error: statusOf reads
+// mcptool/job's own wording, so this runs the manager rather than building
+// the error by hand.
+func TestAJobPanicIsAnsweredAsInternalError(t *testing.T) {
+	jobs := NewJobs(1, nil)
+	id, err := submit(jobs, "query_packets", func(context.Context, func(Progress)) (any, error) {
+		var m map[string]int
+		m["x"] = 1
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := waitFinished(t, jobs, id)
+	if st.State != "failed" || st.Error == nil || st.Error.Code != "internal_error" ||
+		!strings.HasPrefix(st.Error.Message, "the server hit a bug running this job: ") {
+		t.Errorf("status = %+v, error %+v", st, st.Error)
+	}
+}
+
+// [jobs] max_concurrent jobs run at once and the rest wait queued.
+func TestAtMostMaxConcurrentJobsRun(t *testing.T) {
+	jobs := NewJobs(2, nil)
+	release := make(chan struct{})
+	defer func() { close(release); jobs.Stop(); jobs.Wait(5 * time.Second) }()
+	var ids []string
+	for i := 0; i < 3; i++ {
+		id, err := submit(jobs, "query_packets", func(ctx context.Context, _ func(Progress)) (any, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		running, queued := 0, 0
+		for _, id := range ids {
+			s, _ := jobs.Get(id)
+			switch s.State {
+			case job.Running:
+				running++
+			case job.Queued:
+				queued++
+			}
+		}
+		if running == 2 && queued == 1 {
+			return
+		}
+		if running > 2 || time.Now().After(deadline) {
+			t.Fatalf("%d running, %d queued; want 2 and 1", running, queued)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The 32 most recent finished jobs are kept; an older one is job_not_found.
+func TestThirtyTwoFinishedJobsAreKept(t *testing.T) {
+	jobs := NewJobs(4, nil)
+	var ids []string
+	for i := 0; i < 40; i++ {
+		id, err := submit(jobs, "query_packets", func(context.Context, func(Progress)) (any, error) { return nil, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFinished(t, jobs, id)
+		ids = append(ids, id)
+	}
+	if _, ok := jobs.Get(ids[0]); ok {
+		t.Error("the oldest of 40 finished jobs is still kept")
+	}
+	for _, id := range ids[40-32:] {
+		if _, ok := jobs.Get(id); !ok {
+			t.Errorf("%s, among the 32 most recent, is gone", id)
+		}
+	}
+}
+
+// waitFinished polls a job until it has finished and answers it.
+func waitFinished(t *testing.T, jobs *job.Manager[Progress], id string) Status {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s, ok := jobs.Get(id); ok && !s.FinishedAt.IsZero() {
+			return statusOf(s)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("job %s did not finish", id)
+	return Status{}
 }
