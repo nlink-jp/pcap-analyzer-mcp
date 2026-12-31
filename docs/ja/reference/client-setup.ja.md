@@ -121,6 +121,25 @@ file = "~/.local/state/pcap-analyzer-mcp/server.log"
 stdout には絶対にログを出さないでください。そこは JSON-RPC のチャネルであり、
 1 行混ざるだけでプロトコルが壊れます。
 
+#### Podman のログ
+
+Podman は、コンテナの出力を、起動したサーバーに渡すほかにログドライバにも書きます。
+このサーバーはそれを止めている（`--log-driver=none`）ので、結果が存在するのはツールの
+応答と、`extract_objects` の場合はワークスペースの中だけです。
+
+v0.8.1 までの版は止めていませんでした。Podman の既定の journald では、その出力
+（アドレス、フィールドの値、再構成したストリームの内容）が、コンテナが消えた後も
+journal に残っています。記録を残した実行の数は、macOS では次のコマンドで数えられます。
+
+```bash
+podman machine ssh "sudo journalctl -q -F CONTAINER_NAME" | grep -c '^pcap-analyzer-'
+```
+
+Linux では `journalctl` のコマンドを直接実行します。v0.7.0 より前の版はコンテナに名前を
+付けていなかったので、記録は Podman が付けた名前で残っており、この数には入りません。
+journald では、特定のコンテナの記録だけを消すことはできません。journal 自体の容量や
+期間の上限で古いものから消えるか、journal を空にしたときにほかの記録と一緒に消えます。
+
 ## data-toolbox-mcp との併用
 
 このサーバーは結果ファイルを書きません（ADR-0009）。行は `limit` と `max_bytes`

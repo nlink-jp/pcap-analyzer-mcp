@@ -180,7 +180,10 @@ consequences worth knowing about:
   usually all you need to pivot to threat intelligence — you rarely have to
   touch the file at all.
 
-Payload never reaches the log file, at any log level.
+Payload never reaches the log file, at any log level, and the container's output
+is kept out of Podman's own log. Versions up to v0.8.1 left it there; see
+[Client setup](docs/en/reference/client-setup.md#podmans-log) for what may
+remain.
 
 ## Configuration
 

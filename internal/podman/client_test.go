@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -188,6 +189,45 @@ func TestCanMountFailureReturnsStderr(t *testing.T) {
 	}
 	if !strings.Contains(reason, "no such file") {
 		t.Errorf("reason should carry podman's stderr, got %q", reason)
+	}
+}
+
+// Podman writes what a container prints to its log driver as well as to the
+// client, and --rm does not remove that copy: with journald, the default,
+// packet contents stayed on the machine after the call (measured, see noLog).
+// Every kind of run turns the log off, before the image name — after it, the
+// flag would be an argument to the container's command.
+func TestNoRunLeavesItsOutputInPodmansLog(t *testing.T) {
+	ctx := context.Background()
+	opts := RunOnceOpts{Image: "img", Cmd: []string{"tshark"}}
+	for name, run := range map[string]func(*Client) error{
+		"RunOnce": func(c *Client) error { _, err := c.RunOnce(ctx, opts); return err },
+		"RunOnceStream": func(c *Client) error {
+			_, err := c.RunOnceStream(ctx, opts, func(r io.Reader) error { _, err := io.ReadAll(r); return err })
+			return err
+		},
+		"CanMount": func(c *Client) error { _, _, err := c.CanMount(ctx, "img", "/some/dir"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRunner{}
+			if err := run(NewWithRunner("podman", f)); err != nil {
+				t.Fatal(err)
+			}
+			runs := 0
+			for _, call := range f.calls {
+				if call[1] != "run" {
+					continue
+				}
+				runs++
+				flag, image := slices.Index(call, "--log-driver=none"), slices.Index(call, "img")
+				if flag < 0 || flag > image {
+					t.Errorf("--log-driver=none is not a podman option of this run: %v", call)
+				}
+			}
+			if runs != 1 {
+				t.Errorf("%d container runs, want 1: %v", runs, f.calls)
+			}
+		})
 	}
 }
 

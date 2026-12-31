@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-07-26
 - Driver: magi
-- Revisions: 2026-07-26 — how "never logged" is enforced was made concrete during Track G; the ranged-read section was rewritten after a self-review found three gaps; how far wrapping extends was made explicit after an independent review; the "EDR false positives" claim in Consequences was corrected after measuring against real malware (defang addresses accidental execution and filename-borne attacks; AV detection is a true positive and is not something to prevent)
+- Revisions: 2026-07-26 — how "never logged" is enforced was made concrete during Track G; the ranged-read section was rewritten after a self-review found three gaps; how far wrapping extends was made explicit after an independent review; the "EDR false positives" claim in Consequences was corrected after measuring against real malware (defang addresses accidental execution and filename-borne attacks; AV detection is a true positive and is not something to prevent); 2026-12-31 — "never logged" extended to Podman's log, after measuring that `--rm` leaves the container's output there
 - Generalises to: candidate org ADR (`.github/adr/`) — applies to every tool that returns attacker-controlled content to an agent
 
 ---
@@ -77,6 +77,8 @@ This is enforced by the type system rather than by code review.
 **As built in Track G**: `payload.Untrusted` implements `String()` and `LogValue()`, both returning `<untrusted payload: N bytes, not shown>`. Nothing reaches a log through `%s`, `%v`, `fmt.Errorf` or `slog`. The only way to the raw content is the `Reveal()` method — and **grepping for that name finds every site where redaction is lifted**.
 
 Strictly, this is "redacted by default, with an explicit and searchable escape" rather than "impossible": a `string(u)` conversion cannot be forbidden by the type system alone. Making the default safe and the dangerous path greppable is the achievable version. There are regression tests for the logging, formatting and error-embedding paths.
+
+**Podman's log (amended 2026-12-31)**: the type covers this process only. Podman also writes what a container prints to its log driver, and `--rm` does not remove that copy. Measured on macOS with Podman 6.2.1, journald and v0.8.1: addresses, an `Authorization` header and message bodies from a synthetic capture were still in the podman machine's journal after the containers were gone. Every `podman run` therefore passes `--log-driver=none`; the attached client still receives the output, and nothing here uses `podman logs`. A test holds each kind of run to it.
 
 ### 4. Ranged reads
 

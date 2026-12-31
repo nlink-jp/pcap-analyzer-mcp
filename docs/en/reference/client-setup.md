@@ -125,6 +125,26 @@ Packet payload never appears in it at any level.
 Never log to stdout: that is the JSON-RPC channel, and a stray line corrupts
 the protocol.
 
+#### Podman's log
+
+Podman writes a container's output to its log driver as well as to the server
+that started it. The server turns that off (`--log-driver=none`), so results
+exist only in the tool response and, for `extract_objects`, the workspace.
+
+Versions up to v0.8.1 did not. With journald, Podman's default, their output —
+addresses, field values, reassembled stream content — stays in the journal
+after the container is gone. This counts the runs that left a record, on macOS:
+
+```bash
+podman machine ssh "sudo journalctl -q -F CONTAINER_NAME" | grep -c '^pcap-analyzer-'
+```
+
+On Linux, run the `journalctl` command directly. Versions before v0.7.0 did not
+name their containers, so their records are under names Podman made up and are
+not in this count. journald cannot delete the records of one container: they go
+when the journal's own size or age limit drops them, or with everything else
+when you clear the journal.
+
 ## Using it with data-toolbox-mcp
 
 This server no longer writes result files (ADR-0009): rows come back in the

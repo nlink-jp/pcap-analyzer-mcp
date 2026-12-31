@@ -210,10 +210,19 @@ func withTimeout(ctx context.Context, opts RunOnceOpts) (context.Context, contex
 	return context.WithTimeout(ctx, opts.Timeout)
 }
 
+// noLog keeps a run's output out of podman's log. Podman hands what the
+// container prints to the attached client and, separately, to its log driver;
+// --rm removes the container but not what the driver wrote. With journald, the
+// default, addresses, credentials and message bodies from the capture stayed
+// in the podman machine's journal after every call (measured with podman 6.2.1
+// on macOS on 2026-12-31). The client still receives the output. Nothing here
+// uses `podman logs`, which would have nothing to read.
+const noLog = "--log-driver=none"
+
 // runArgs builds everything up to (but not including) the container command.
 // name is the container's name, which is how stop finds it.
 func runArgs(name string, opts RunOnceOpts) []string {
-	args := []string{"run", "--rm", "--name", name}
+	args := []string{"run", "--rm", noLog, "--name", name}
 	if opts.Network != "" {
 		args = append(args, "--network", opts.Network)
 	}
@@ -404,7 +413,7 @@ func containerName() string {
 // shares are reachable. `podman machine inspect` does not expose the share
 // list, so the honest test is to attempt the mount.
 func (c *Client) CanMount(ctx context.Context, image, hostPath string) (bool, string, error) {
-	_, stderr, code, err := c.runner.Run(ctx, c.binary, "run", "--rm",
+	_, stderr, code, err := c.runner.Run(ctx, c.binary, "run", "--rm", noLog,
 		"--network=none", "--cap-drop=ALL",
 		"-v", hostPath+":/probe:ro", image,
 		"test", "-e", "/probe")

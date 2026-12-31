@@ -174,11 +174,11 @@ Workspaces remain on disk. On the next connection they are discoverable via `lis
 
 ### 6.3 Container runtime restrictions
 
-`--network=none` / `--cap-drop=ALL` / non-root (`USER 1000`) / `--userns=keep-id` / `--cpus` / `--memory` / `--rm`. The dumpcap binary is deleted from the image, so it has no capture capability at all.
+`--network=none` / `--cap-drop=ALL` / non-root (`USER 1000`) / `--userns=keep-id` / `--cpus` / `--memory` / `--rm` / `--log-driver=none`. The dumpcap binary is deleted from the image, so it has no capture capability at all.
 
 ### 6.4 Payload handling
 
-The four items of ADR-0007 (nonce XML isolation / defang / log exclusion / ranged reads). Payload-bearing types are structurally unable to reach the logging path.
+The four items of ADR-0007 (nonce XML isolation / defang / log exclusion / ranged reads). Payload-bearing types are structurally unable to reach the logging path. The container's output is not written to Podman's log either (`--log-driver=none`); `--rm` alone does not remove that copy.
 
 ### 6.5 Provenance
 

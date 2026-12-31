@@ -174,11 +174,11 @@ sentinel code 案: `invalid_arguments` / `missing_argument` / `invalid_workspace
 
 ### 6.3 コンテナ実行時制限
 
-`--network=none` / `--cap-drop=ALL` / 非 root（`USER 1000`）/ `--userns=keep-id` / `--cpus` / `--memory` / `--rm`。イメージからは dumpcap バイナリ自体を削除しているため、キャプチャ能力が無い。
+`--network=none` / `--cap-drop=ALL` / 非 root（`USER 1000`）/ `--userns=keep-id` / `--cpus` / `--memory` / `--rm` / `--log-driver=none`。イメージからは dumpcap バイナリ自体を削除しているため、キャプチャ能力が無い。
 
 ### 6.4 ペイロードの扱い
 
-ADR-0007 の 4 点（ノンス XML 隔離 / defang / ログ除外 / レンジ読み）。ペイロードを保持する型はログ出力経路に渡せない構造とする。
+ADR-0007 の 4 点（ノンス XML 隔離 / defang / ログ除外 / レンジ読み）。ペイロードを保持する型はログ出力経路に渡せない構造とする。コンテナの出力は Podman のログにも書かせない（`--log-driver=none`）。`--rm` だけではその写しは消えない。
 
 ### 6.5 証跡
 

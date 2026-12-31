@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Analysis output no longer stays in Podman's log.** Every container run now
+  passes `--log-driver=none`. Podman writes what a container prints to its log
+  driver as well as to this server, and `--rm` does not remove that copy. With
+  journald, the default, earlier versions left the output of their runs in the
+  journal — on macOS, inside the podman machine. Measured with v0.8.1 on a
+  synthetic capture: IP addresses, the HTTP `Authorization` header and message
+  bodies from `follow_stream`, field values from `query_packets` and rejected
+  filter expressions were all found there afterwards. With this version nothing
+  is, and results are unchanged.
+  - Records left by earlier versions are not removed. [Client
+    setup](docs/en/reference/client-setup.md#podmans-log) says how to find them.
+
 ## [0.8.1] - 2026-12-31
 
 ### Fixed
